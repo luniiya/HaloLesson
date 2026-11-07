@@ -30,6 +30,7 @@ import { readUpload, toHalolesson } from "./halolessonFile";
 import { eventStream, libraryChanged } from "./events";
 import { answerSession, getSession, quitSession, startSession } from "./practice";
 import { skillInsight } from "./recommender";
+import { searchLibrary } from "./search";
 import { getSettings, updateSettings } from "./settings";
 import { checkStatsOptions, getStats } from "./stats";
 import { copySharedSubject, createShareLink, getShareLink, getSharedSubject, revokeShareLink } from "./shares";
@@ -660,6 +661,11 @@ const server = Bun.serve({
       GET: (req) => userRoute(req, (user) => ankiStatus(user.id)),
       DELETE: (req) => userRoute(req, (user) => unlinkAnki(user.id, { discardPending: new URL(req.url).searchParams.get("discardPending") === "1" })),
     },
+    // The search bar (Ctrl/Cmd+K) is for people only, so it has no agent twin: agents read the whole library.
+    "/api/search": (req) => userRoute(req, (user) => {
+      const params = new URL(req.url).searchParams;
+      return searchLibrary(user.id, { q: params.get("q"), limit: params.get("limit") });
+    }),
     "/api/anki/keys": {
       PUT: (req) => userRoute(req, async (user) => updateReviewKeys(user.id, await body(req))),
     },

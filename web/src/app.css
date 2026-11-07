@@ -651,6 +651,15 @@
     @apply m-auto w-[calc(100%-2rem)] max-w-xl rounded-3xl border-0 bg-transparent p-0 backdrop:bg-black/50 backdrop:backdrop-blur-sm;
   }
 
+  /* The search bar: a popup near the top, like Spotlight, over a blurred page. */
+  .search-dialog {
+    @apply mx-auto mb-auto mt-[10dvh] w-[calc(100%-2rem)] max-w-xl rounded-3xl border-0 bg-transparent p-0 backdrop:bg-black/40 backdrop:backdrop-blur-sm;
+  }
+
+  .search-card {
+    @apply overflow-hidden rounded-3xl border-2 border-swan bg-surface shadow-2xl;
+  }
+
   .agent-dialog-card {
     @apply relative max-h-[85dvh] overflow-y-auto rounded-3xl bg-surface p-6 shadow-2xl sm:p-8;
   }

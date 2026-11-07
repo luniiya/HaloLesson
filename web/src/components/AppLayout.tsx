@@ -1,10 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation } from "react-router";
-import { IconArchive, IconBook2, IconCards, IconChartBar, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconSparkles, IconTrash } from "@tabler/icons-react";
+import { IconArchive, IconBook2, IconCards, IconChartBar, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconSearch, IconSparkles, IconTrash } from "@tabler/icons-react";
 import { refreshAnki, resetAnki, useAnkiStatus } from "$lib/anki";
 import { useAuth } from "$lib/auth";
 import Avatar from "./Avatar";
 import Logo from "./Logo";
+import SearchPalette from "./SearchPalette";
 
 function BookIcon() {
   return <IconBook2 className="size-6" aria-hidden="true" />;
@@ -26,6 +27,9 @@ function MobileTab({ to, end, label, active, children }: { to: string; end?: boo
     </NavLink>
   );
 }
+
+// Opens the search bar (also the Search buttons); ⌘K on Apple devices, Ctrl+K elsewhere.
+const SEARCH_SHORTCUT = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘K" : "Ctrl K";
 
 const navClass = ({ isActive }: { isActive: boolean }) => `nav-item ${isActive ? "nav-item-active" : ""}`;
 
@@ -61,6 +65,18 @@ export default function AppLayout() {
     resetAnki();
     if (userId) void refreshAnki();
   }, [userId]);
+  const [searching, setSearching] = useState(false);
+  useEffect(() => {
+    if (!userId) return;
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setSearching((open) => !open);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [userId]);
   const toggleSidebar = () => {
     setCollapsed(!collapsed);
     try {
@@ -77,6 +93,7 @@ export default function AppLayout() {
       <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b-2 border-swan bg-surface px-4 md:hidden">
         <Logo />
         <div className="flex items-center gap-1">
+          <button type="button" onClick={() => setSearching(true)} aria-label="Search" className="nav-item p-2"><IconSearch className="size-6" aria-hidden="true" /></button>
           <Link to="/archive" data-drop="archive" aria-label="Archive" className="nav-item p-2"><IconArchive className="size-6" aria-hidden="true" /></Link>
           <Link to="/trash" data-drop="trash" aria-label="Trash" className="nav-item p-2"><IconTrash className="size-6" aria-hidden="true" /></Link>
         </div>
@@ -84,6 +101,11 @@ export default function AppLayout() {
       <aside className="sidebar fixed inset-y-0 left-0 z-30 hidden flex-col border-r-2 border-swan bg-surface md:flex">
         <div className="px-2 py-2"><Logo compact={collapsed} /></div>
         <nav className="mt-8 flex flex-col gap-2" aria-label="Main navigation">
+          <button type="button" onClick={() => setSearching(true)} title={collapsed ? `Search (${SEARCH_SHORTCUT})` : undefined} className="nav-item">
+            <IconSearch className="size-6" aria-hidden="true" />
+            <span className={collapsed ? "sr-only" : ""}>Search</span>
+            {!collapsed && <kbd className="ml-auto rounded-md border-2 border-b-4 border-swan px-1.5 py-0.5 text-[11px] font-black normal-case tracking-normal">{SEARCH_SHORTCUT}</kbd>}
+          </button>
           <SideLink to="/" end label="Learn" collapsed={collapsed}><BookIcon /></SideLink>
           {anki?.linked && <SideLink to="/flashcards" label="Flashcards" collapsed={collapsed}><IconCards className="size-6" aria-hidden="true" /></SideLink>}
           <SideLink to="/stats" label="Statistics" collapsed={collapsed}><IconChartBar className="size-6" aria-hidden="true" /></SideLink>
@@ -118,6 +140,7 @@ export default function AppLayout() {
         {/* Everything that doesn't fit the bar lives on the Account page. */}
         <MobileTab to="/account" label="Account" active={ACCOUNT_PATHS.some((path) => location.pathname.startsWith(path))}><Avatar user={user} className="size-7 text-xs" /></MobileTab>
       </nav>
+      {searching && <SearchPalette onClose={() => setSearching(false)} />}
     </div>
   );
 }

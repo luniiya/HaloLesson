@@ -11,6 +11,14 @@
 - Whenever searching online, if the search tool fails, just use curl from
   this computer.
 
+- **Don't reinvent the wheel; modularization is key.** Before writing anything new,
+  look for what already exists (components in `web/src/components`, helpers in
+  `web/src/lib`, shared server modules, `packages/shared`) and reuse it. If it almost
+  fits, extend it rather than copying it. When the same UI or logic appears a second
+  time, pull it into one shared component or module that both places use. Prefer small,
+  focused modules over big files, and reuse components instead of creating new ones.
+  This goes for tests too (shared fixtures and helpers in `server/test/`).
+
 ## Browser: Bloom Web Link (bwl)
 
 You have a headless anti-detection browser (Camoufox) available over MCP
@@ -64,7 +72,7 @@ Write unit tests for as much as you can, and keep them fast: test run time matte
 - Tests live in `server/test/<area>/*.test.ts` and run with `bun test`. Each area is a folder, so you only run the area you changed:
   `bun run test:<area>` from `server/` (for example `bun run test:agent`). Use `bun run test` for everything before committing.
 - Areas so far: `auth` (register, login, lockout, sessions), `account` (profile and password changes, deletion), `admin` (users, server settings),
-  `data` (import and export), `agent` (tokens, agent API, MCP), `practice` (sessions, tiers, hearts, medals, FSRS recommender, concept insight), `subjects`, `stats` (statistics, level history), `graph` (skill map: regions, links, layout, unlock in order), `anki` (Anki account link: sync protocol against a fake server, scheduler parity, rendering, stats).
+  `data` (import and export), `agent` (tokens, agent API, MCP), `practice` (sessions, tiers, hearts, medals, FSRS recommender, concept insight), `subjects`, `stats` (statistics, level history), `graph` (skill map: regions, links, layout, unlock in order), `anki` (Anki account link: sync protocol against a fake server, scheduler parity, rendering, stats), `search` (the search bar's lookup and ranking).
   When you add an area, add its folder and a `test:<area>` script in `server/package.json`, and list it here.
 - `server/test/setup.ts` (preloaded via `bunfig.toml`) points `DATA_DIR` at a fresh temp directory, so tests never touch `data/`.
   Every run shares one database, so each test creates its own users with unique names instead of relying on global state.

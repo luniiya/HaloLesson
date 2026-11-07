@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useParams, useSearchParams } from "react-router";
 import { IconArrowLeft, IconBroadcast, IconCheck, IconCircleDashed, IconPencil, IconShare } from "@tabler/icons-react";
 import { START_NODE, type SubjectDetail } from "@halolesson/shared";
 import { api } from "$lib/api";
@@ -12,6 +12,7 @@ import TrackerView from "../components/TrackerView";
 
 export default function SubjectPage() {
   const { subjectId = "" } = useParams();
+  const [params, setParams] = useSearchParams();
   const [detail, setDetail] = useState<SubjectDetail | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
@@ -59,6 +60,18 @@ export default function SubjectPage() {
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);
   }, [linkMode]);
+
+  // The search bar links to a skill as ?skill=<id>: select it, then tidy the address.
+  const wantedSkill = params.get("skill");
+  useEffect(() => {
+    if (!detail || detail.subject.id !== subjectId || !wantedSkill) return;
+    if (detail.units.some((unit) => unit.skills.some((skill) => skill.id === wantedSkill))) setSelectedId(wantedSkill);
+    setParams((current) => {
+      const next = new URLSearchParams(current);
+      next.delete("skill");
+      return next;
+    }, { replace: true });
+  }, [detail, subjectId, wantedSkill, setParams]);
 
   const skills = detail?.units.flatMap((unit) => unit.skills) ?? [];
   const selectedSkill = skills.find((skill) => skill.id === selectedId) ?? null;

@@ -837,3 +837,54 @@ export interface StatsCombined {
   currentStreak: number;
   longestStreak: number;
 }
+
+// ---------- Search ----------
+
+export type SearchKind = "folder" | "subject" | "tracker" | "unit" | "skill";
+
+// One thing the user's search found in their own library (never trashed items).
+export interface SearchResult {
+  kind: SearchKind;
+  id: string;
+  title: string;
+  // The folders, subject and unit above it, outermost first.
+  path: string[];
+  // The subject it belongs to; the item itself for subjects and trackers, null for folders.
+  subjectId: string | null;
+  // The subject's name and icon, for drawing its icon (a folder has none).
+  subjectName: string | null;
+  icon: SubjectIcon | null;
+  // For a folder: the folder ids from the top level down to it, as the orbit opens them.
+  folderIds: string[];
+  // In the archive, itself or through a folder.
+  archived: boolean;
+  score: number;
+}
+
+export const MAX_SEARCH_QUERY = 100;
+
+const stripMarks = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
+// The words of a query, lower-cased without accents (so "ecole" finds "École").
+export function searchTokens(query: string): string[] {
+  return stripMarks(query).split(/\s+/).filter(Boolean).slice(0, 6);
+}
+
+// How well a title (and, less strongly, other texts like a description) matches
+// every word of the query. 0 means some word isn't found anywhere.
+export function searchScore(tokens: string[], title: string, more: string[] = []): number {
+  if (!tokens.length) return 0;
+  const text = stripMarks(title);
+  const words = text.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const rest = more.map(stripMarks);
+  let total = 0;
+  for (const token of tokens) {
+    if (text === token) total += 100;
+    else if (text.startsWith(token)) total += 80;
+    else if (words.some((word) => word.startsWith(token))) total += 60;
+    else if (text.includes(token)) total += 40;
+    else if (rest.some((other) => other.includes(token))) total += 15;
+    else return 0;
+  }
+  return Math.round(total / tokens.length) + (text.startsWith(tokens.join(" ")) ? 10 : 0);
+}

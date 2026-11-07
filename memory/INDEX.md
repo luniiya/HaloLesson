@@ -53,4 +53,5 @@
 - [Start flag](halolesson/start-flag.md) — start is a flag node linked to start skills via id "start", subject accent color, halo shading
 - [Book artwork WebGL](halolesson/book-artwork-webgl.md) — spinning book is three.js (book3d.ts, lazy chunk); halo/base still flat CSS
 - [Docker](halolesson/docker.md) — Dockerfile + compose like recoral, all data in /data (bind mount ./docker-data), GHCR workflow
+- [Search bar](halolesson/search-bar.md) — Ctrl/Cmd+K popup over library, pages and Anki decks; UI-only by the user's say-so
 - [Exercise answer types](halolesson/exercise-answer-types.md) — order, match, fill_blanks added; one module server/src/exercises.ts
