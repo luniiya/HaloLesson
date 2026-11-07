@@ -1,3 +1,4 @@
+import { ankiLinkForExport } from "./anki";
 import {
   BLANK,
   DEFAULT_HEARTS,
@@ -233,7 +234,7 @@ export function buildExport(userId: string, subjectId?: string): ExportFile {
       archivedAt: row.archived_at,
     };
   });
-  return { format: "halolesson", formatVersion: EXPORT_FORMAT_VERSION, kind: "backup", exportedAt, folders, subjects };
+  return { format: "halolesson", formatVersion: EXPORT_FORMAT_VERSION, kind: "backup", exportedAt, folders, subjects, anki: ankiLinkForExport(userId) };
 }
 
 export function record(value: unknown, where: string): Record<string, unknown> {

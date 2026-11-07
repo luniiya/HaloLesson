@@ -185,5 +185,5 @@ export function renderCard(input: RenderInput): RenderedCard {
 // except https/data images).
 export function cardDocument(body: string, css: string, ord: number, dark: boolean) {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; font-src https: data:"><style>${css.replace(/<\/style/gi, "<\\/style")}
-html,body{margin:0;padding:0}body{padding:16px;overflow-wrap:anywhere}img{max-width:100%;height:auto}.cloze{font-weight:bold;color:#2563eb}.night_mode .cloze{color:#60a5fa}.hint summary{cursor:pointer;color:#6b7280}.anki-missing{color:#dc2626}</style></head><body class="card card${ord + 1}${dark ? " night_mode nightMode" : ""}">${body}</body></html>`;
+html,body{margin:0;padding:0}body{padding:16px;overflow-wrap:anywhere}img{max-width:100%;height:auto}.cloze{font-weight:bold;color:#2563eb}.night_mode .cloze{color:#60a5fa}.hint summary{cursor:pointer;color:#6b7280}.night_mode:where(.card){color:#f1f7fb;background-color:#131f24}.anki-missing{color:#dc2626}</style></head><body class="card card${ord + 1}${dark ? " night_mode nightMode" : ""}">${body}</body></html>`;
 }

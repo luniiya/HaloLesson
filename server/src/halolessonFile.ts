@@ -87,7 +87,7 @@ export function toHalolesson(file: ExportFile): Uint8Array {
     appVersion: APP_VERSION,
     subjects: dirs,
   });
-  if (file.kind === "backup") files["library.json"] = json({ folders: file.folders ?? [], placement });
+  if (file.kind === "backup") files["library.json"] = json({ folders: file.folders ?? [], placement, ...(file.anki ? { anki: file.anki } : {}) });
   return zipSync(files, { level: 6 });
 }
 
@@ -182,5 +182,6 @@ export function readUpload(bytes: Uint8Array): unknown {
     exportedAt: manifest.exportedAt,
     folders: library?.folders ?? [],
     subjects,
+    ...(library?.anki ? { anki: library.anki } : {}),
   };
 }

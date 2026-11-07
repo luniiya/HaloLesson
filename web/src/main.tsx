@@ -13,6 +13,8 @@ import StatsPage from "./routes/StatsPage";
 import AgentPage from "./routes/AgentPage";
 import AccountPage from "./routes/AccountPage";
 import SubjectsPage from "./routes/SubjectsPage";
+import FlashcardsPage from "./routes/FlashcardsPage";
+import AnkiSettings from "./routes/settings/AnkiSettings";
 import AccountSettings from "./routes/settings/AccountSettings";
 import AppearanceSettings from "./routes/settings/AppearanceSettings";
 import AdminServer from "./routes/settings/AdminServer";
@@ -42,6 +44,8 @@ createRoot(document.getElementById("root")!).render(
           <Route element={<AppLayout />}>
             <Route index element={<SubjectsPage />} />
             <Route path="/stats" element={<StatsPage />} />
+            <Route path="/flashcards" element={<FlashcardsPage />} />
+            <Route path="/flashcards/:deckId" element={<FlashcardsPage />} />
             <Route path="/agent" element={<AgentPage />} />
             <Route path="/account" element={<AccountPage />} />
             <Route path="/archive" element={<ShelfPage key="archive" view="archived" />} />
@@ -54,6 +58,7 @@ createRoot(document.getElementById("root")!).render(
               <Route path="appearance" element={<AppearanceSettings />} />
               <Route path="sessions" element={<SessionsSettings />} />
               <Route path="data" element={<DataSettings />} />
+              <Route path="anki" element={<AnkiSettings />} />
               <Route path="users" element={<AdminUsers />} />
               <Route path="server" element={<AdminServer />} />
             </Route>

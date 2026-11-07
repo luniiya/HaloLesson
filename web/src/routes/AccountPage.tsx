@@ -1,5 +1,5 @@
 import { Link, useNavigate } from "react-router";
-import { IconArchive, IconChevronRight, IconLogout, IconSettings, IconSparkles, IconTrash, type Icon } from "@tabler/icons-react";
+import { IconArchive, IconCards, IconChevronRight, IconLogout, IconSettings, IconSparkles, IconTrash, type Icon } from "@tabler/icons-react";
 import { useAuth } from "$lib/auth";
 import Avatar from "../components/Avatar";
 
@@ -7,6 +7,7 @@ const ROWS: Array<{ to: string; label: string; hint: string; Symbol: Icon; color
   { to: "/agent", label: "Connect agent", hint: "Let an AI build lessons for you", Symbol: IconSparkles, color: "var(--color-gem)" },
   { to: "/archive", label: "Archive", hint: "Subjects you put away", Symbol: IconArchive, color: "#1cb0f6", drop: "archive" },
   { to: "/trash", label: "Trash", hint: "Deleted items, kept for 30 days", Symbol: IconTrash, color: "var(--color-cardinal)", drop: "trash" },
+  { to: "/settings/anki", label: "Anki", hint: "Study your Anki cards here", Symbol: IconCards, color: "#4f8ff7" },
   { to: "/settings", label: "Settings", hint: "Profile, appearance, sessions, data", Symbol: IconSettings, color: "var(--color-wolf)" },
 ];
 

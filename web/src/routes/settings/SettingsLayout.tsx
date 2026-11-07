@@ -1,5 +1,5 @@
 import { NavLink, Outlet } from "react-router";
-import { IconDatabase, IconDevices, IconPalette, IconServer, IconUser, IconUsers, type Icon } from "@tabler/icons-react";
+import { IconCards, IconDatabase, IconDevices, IconPalette, IconServer, IconUser, IconUsers, type Icon } from "@tabler/icons-react";
 import { useAuth } from "$lib/auth";
 
 interface Tab {
@@ -11,6 +11,7 @@ interface Tab {
 const accountTabs: Tab[] = [
   { to: "/settings", label: "Account", icon: IconUser },
   { to: "/settings/appearance", label: "Appearance", icon: IconPalette },
+  { to: "/settings/anki", label: "Anki", icon: IconCards },
   { to: "/settings/sessions", label: "Sessions", icon: IconDevices },
   { to: "/settings/data", label: "Import & export", icon: IconDatabase },
 ];

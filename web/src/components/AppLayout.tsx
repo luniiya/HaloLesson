@@ -1,6 +1,7 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation } from "react-router";
-import { IconArchive, IconBook2, IconChartBar, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconSparkles, IconTrash } from "@tabler/icons-react";
+import { IconArchive, IconBook2, IconCards, IconChartBar, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconSparkles, IconTrash } from "@tabler/icons-react";
+import { refreshAnki, resetAnki, useAnkiStatus } from "$lib/anki";
 import { useAuth } from "$lib/auth";
 import Avatar from "./Avatar";
 import Logo from "./Logo";
@@ -53,6 +54,13 @@ export default function AppLayout() {
   const { user, loading } = useAuth();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(storedCollapsed);
+  // Flashcards shows only while an Anki account is linked (Settings > Anki).
+  const anki = useAnkiStatus();
+  const userId = user?.id;
+  useEffect(() => {
+    resetAnki();
+    if (userId) void refreshAnki();
+  }, [userId]);
   const toggleSidebar = () => {
     setCollapsed(!collapsed);
     try {
@@ -77,6 +85,7 @@ export default function AppLayout() {
         <div className="px-2 py-2"><Logo compact={collapsed} /></div>
         <nav className="mt-8 flex flex-col gap-2" aria-label="Main navigation">
           <SideLink to="/" end label="Learn" collapsed={collapsed}><BookIcon /></SideLink>
+          {anki?.linked && <SideLink to="/flashcards" label="Flashcards" collapsed={collapsed}><IconCards className="size-6" aria-hidden="true" /></SideLink>}
           <SideLink to="/stats" label="Statistics" collapsed={collapsed}><IconChartBar className="size-6" aria-hidden="true" /></SideLink>
           <SideLink to="/agent" label="Connect agent" collapsed={collapsed}><SparkIcon /></SideLink>
           {/* data-drop: subjects dragged in Edit mode can be dropped here. */}
@@ -104,6 +113,7 @@ export default function AppLayout() {
       </main>
       <nav className="fixed inset-x-0 bottom-0 z-20 flex border-t-2 border-swan bg-surface pb-[env(safe-area-inset-bottom)] md:hidden" aria-label="Mobile navigation">
         <MobileTab to="/" end label="Learn"><BookIcon /></MobileTab>
+        {anki?.linked && <MobileTab to="/flashcards" label="Cards"><IconCards className="size-6" aria-hidden="true" /></MobileTab>}
         <MobileTab to="/stats" label="Stats"><IconChartBar className="size-6" aria-hidden="true" /></MobileTab>
         {/* Everything that doesn't fit the bar lives on the Account page. */}
         <MobileTab to="/account" label="Account" active={ACCOUNT_PATHS.some((path) => location.pathname.startsWith(path))}><Avatar user={user} className="size-7 text-xs" /></MobileTab>

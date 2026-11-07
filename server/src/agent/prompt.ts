@@ -127,6 +127,26 @@ GET /api/agent/stats[?subjectId=&days=7|30|90|365&tzOffset=]
                                           skills: [{ id, title, unitTitle, tiersCleared, medal, mastery, answered, correct, timeMs, lastPracticedAt }] (only with subjectId) }
                                         Statistics, same as the user's Statistics page. Omit days for all time; streaks always count all time.
                                         Every level change is kept, so levels shows how a rating moved (level null = rating cleared).
+                                        Without subjectId, also anki (null if no Anki account is linked): { username, syncedAt, totals: { reviews, correct, timeMs, studyDays, retention, newCards,
+                                          currentStreak, longestStreak, cards }, due: { newCount, learnCount, reviewCount }, daily: [{ date, reviews, correct, timeMs }], weekdays, hours,
+                                          decks: [{ id, name, reviews, correct, timeMs, cards }] }, and combined: { answered, correct, timeMs, activeDays, currentStreak, longestStreak }
+                                          (haloLesson answers plus Anki reviews). totals stays haloLesson only; always say which source a number comes from.
+
+Anki (flashcards)
+-----------------
+The user can link their Anki account (AnkiWeb or their own sync server) in Settings > Anki and study its cards in the web app's Flashcards page.
+Linking and unlinking need the Anki password, so only the user does them in the web app.
+GET  /api/agent/anki                 -> { linked, username, endpoint, ankiWeb, status, error, syncedAt, downloadedAt, ready, busy, pendingReviews, collectionBytes }
+                                        status: idle | downloading | syncing | error | needs_download | conflict. pendingReviews: web reviews not yet in Anki.
+GET  /api/agent/anki/decks[?tzOffset=] -> [{ id, name ("Parent::Child"), depth, newCount, learnCount, reviewCount }] (due today, Anki's limits applied)
+GET  /api/agent/anki/decks/:id/next[?tzOffset=]
+                                     -> { deckId, deckName, counts, skipped, card: { cardId, noteId, deckName, reps, kind, questionHtml, answerHtml, intervals: [again, hard, good, easy] seconds } | null }
+POST /api/agent/anki/answer { cardId, rating: 1 again | 2 hard | 3 good | 4 easy, reps (from next), takenMs?, tzOffset? } -> { leeched, suspended, pendingReviews }
+                                        Scheduled exactly as Anki does (FSRS or SM-2 per the deck's preset). Only grade answers the user actually gave.
+POST /api/agent/anki/sync            -> status. Sends pending reviews to Anki with a normal sync and loads changes from other devices, in the background:
+                                        poll GET /api/agent/anki until busy is false. A full upload is never done.
+POST /api/agent/anki/download        -> status. Reloads the collection from Anki after a conflict. Refused while reviews are pending; only the user can discard them.
+MCP tools: hl_anki_status, hl_anki_decks, hl_anki_next_card, hl_anki_answer, hl_anki_sync, hl_anki_download.
 
 Writes
 ------

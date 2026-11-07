@@ -11,3 +11,10 @@ Decisions from the user *(as of 2026-11-07)*:
 - The user explicitly asked for a visual check of this feature (exception to the no-visual-check rule).
 - Anki stats are merged into the Statistics page, labelled as a separate source.
 Related: [[user-anki-server]], [[anki-sync-protocol]], [[statistics]]
+*(as of 2026-11-07)* The user cancelled the visual check mid-way ("nonono let testing for me"): they test the Anki UI themselves. Do not run a bwl check on it again unless they ask.
+*(as of 2026-11-07)* The user asked for the Anki settings tab to go right below Appearance in Settings; done in SettingsLayout.tsx.
+*(as of 2026-11-07)* Built and uncommitted:
+- server: server/src/anki/ (sync, scheduler, render, stats, store) with REST /api/anki/* and MCP hl_anki_* tools
+- web: FlashcardsPage, settings/AnkiSettings, an Anki section in StatsPage
+- tests: server/test/anki (28 pass)
+See [[anki-review-keys]].

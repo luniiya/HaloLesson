@@ -8,3 +8,5 @@ Checked against Python `anki` 26.9.4 (`ANKI_TEST_MODE=1`, fuzz off) on 10 card s
 Only known difference: the fuzz random value comes from our own hash of card id + reps (Anki uses ChaCha), always within Anki's fuzz bounds.
 For FSRS, days elapsed must come from card data `lrt`, falling back to the latest revlog (review.ts does this).
 Related: [[anki-sync-protocol]], [[anki-link-feature]]
+
+*(as of 2026-11-07)* Also checked `applyAnswer`: for every rating on the same 10 cards, the card rows (type, queue, due, ivl, factor, reps, lapses, left, data except lrt) and revlog rows (ease, ivl, lastIvl, factor, type) match Python Anki's `answerCard` exactly, SM-2 and FSRS (0 diffs).

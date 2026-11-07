@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router";
-import { IconBolt, IconCalendarCheck, IconClock, IconCrown, IconFlame, IconTarget, IconTrendingUp, IconTrophy, type Icon } from "@tabler/icons-react";
-import { LEVEL_LABELS, libraryStates, STATS_RANGES, type Library, type Stats, type StatsDay, type StatsSkill, type Subject } from "@halolesson/shared";
+import { IconBolt, IconCalendarCheck, IconCards, IconClock, IconCrown, IconFlame, IconTarget, IconTrendingUp, IconTrophy, type Icon } from "@tabler/icons-react";
+import { LEVEL_LABELS, libraryStates, STATS_RANGES, type Library, type Stats, type StatsAnki, type StatsAnkiDay, type StatsDay, type StatsSkill, type Subject } from "@halolesson/shared";
 import { api } from "$lib/api";
 import { useLibraryEvents } from "$lib/events";
 import { libraryApi } from "$lib/library";
@@ -39,7 +39,7 @@ function buckets(daily: StatsDay[]): Bucket[] {
   return weeks;
 }
 
-const bucketLabel = (bucket: Bucket, short: boolean) =>
+const bucketLabel = (bucket: Pick<Bucket, "start" | "end">, short: boolean) =>
   bucket.start === bucket.end || short ? shortDate(bucket.start) : `${shortDate(bucket.start)} – ${shortDate(bucket.end)}`;
 
 export function formatDuration(ms: number) {
@@ -287,8 +287,22 @@ function PracticeStats({ stats, subject, subjects }: { stats: Stats; subject: Su
   const empty = nothing && "No practice in this range yet. Practice a skill and it shows up here.";
   const hasLevels = stats.items.some((item) => item.level !== null);
 
+  const combined = !subject && stats.anki && stats.combined;
+
   return (
     <>
+      {combined && (
+        <>
+          <SectionTitle title="haloLesson + Anki" hint="Lessons and flashcards together" />
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <StatTile Symbol={IconFlame} color="var(--color-streak)" value={combined.currentStreak} label="Day streak, both" />
+            <StatTile Symbol={IconBolt} color="var(--color-bee)" value={combined.answered.toLocaleString()} label="Answers and reviews" />
+            <StatTile Symbol={IconTarget} color="#58cc02" value={accuracy(combined.correct, combined.answered)} label="Right overall" />
+            <StatTile Symbol={IconClock} color="#1cb0f6" value={formatDuration(combined.timeMs)} label="Time studying" />
+          </div>
+          <SectionTitle title="haloLesson" hint="Your lessons" />
+        </>
+      )}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatTile Symbol={IconFlame} color="var(--color-streak)" value={totals.currentStreak} label="Day streak" />
         <StatTile Symbol={IconTrophy} color="var(--color-bee)" value={totals.longestStreak} label="Longest streak" />
@@ -402,6 +416,91 @@ function PracticeStats({ stats, subject, subjects }: { stats: Stats; subject: Su
                 <div className="text-right">
                   <p className="text-sm font-black">{percent(skill.mastery)}</p>
                   <p className="text-xs font-bold text-wolf">{skill.answered} answers</p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </ChartCard>
+      )}
+
+      {!subject && stats.anki && <AnkiSection anki={stats.anki} />}
+    </>
+  );
+}
+
+function SectionTitle({ title, hint }: { title: string; hint: string }) {
+  return (
+    <div className="mt-2 flex items-baseline gap-3 first:mt-0">
+      <h2 className="text-xl font-black tracking-tight">{title}</h2>
+      <p className="truncate text-sm font-bold text-wolf">{hint}</p>
+    </div>
+  );
+}
+
+interface AnkiBucket { start: string; end: string; reviews: number; correct: number; timeMs: number }
+
+function ankiBuckets(daily: StatsAnkiDay[]): AnkiBucket[] {
+  if (daily.length <= WEEKLY_AFTER) return daily.map((day) => ({ ...day, start: day.date, end: day.date }));
+  const weeks: AnkiBucket[] = [];
+  daily.forEach((day, index) => {
+    if (index % 7 === 0) weeks.push({ start: day.date, end: day.date, reviews: 0, correct: 0, timeMs: 0 });
+    const week = weeks.at(-1)!;
+    week.end = day.date;
+    week.reviews += day.reviews;
+    week.correct += day.correct;
+    week.timeMs += day.timeMs;
+  });
+  return weeks;
+}
+
+const ANKI_BLUE = "#4f8ff7";
+
+// Reviews from the linked Anki collection, as of its last sync.
+function AnkiSection({ anki }: { anki: StatsAnki }) {
+  const { totals, due } = anki;
+  const grouped = ankiBuckets(anki.daily);
+  const weekly = grouped.length !== anki.daily.length;
+  const empty = totals.reviews === 0 && "No Anki reviews in this range.";
+  const synced = anki.syncedAt ? `synced ${ago(anki.syncedAt).toLowerCase()}` : "not synced yet";
+  return (
+    <>
+      <SectionTitle title="Anki" hint={`${anki.username} · ${synced}`} />
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatTile Symbol={IconFlame} color="var(--color-streak)" value={totals.currentStreak} label="Anki day streak" />
+        <StatTile Symbol={IconCards} color={ANKI_BLUE} value={totals.reviews.toLocaleString()} label="Reviews" />
+        <StatTile Symbol={IconTarget} color="#58cc02" value={totals.retention === null ? "–" : percent(totals.retention)} label="Retention (reviews)" />
+        <StatTile Symbol={IconClock} color="#1cb0f6" value={formatDuration(totals.timeMs)} label="Time reviewing" />
+        <StatTile Symbol={IconCalendarCheck} color="var(--color-gem)" value={totals.studyDays} label={`of ${anki.daily.length} days studied`} />
+        <StatTile Symbol={IconTrendingUp} color="#58cc02" value={totals.newCards.toLocaleString()} label="New cards learned" />
+        <StatTile Symbol={IconBolt} color="var(--color-bee)" value={(due.newCount + due.learnCount + due.reviewCount).toLocaleString()} label="Due today" />
+        <StatTile Symbol={IconTrophy} color="var(--color-bee)" value={totals.cards.toLocaleString()} label="Cards in collection" />
+      </div>
+      <ChartCard
+        title="Anki reviews"
+        hint={weekly ? "Reviews per week" : "Reviews per day"}
+        legend={[{ label: "Remembered", color: ANKI_BLUE }, { label: "Again", color: MISSED }]}
+        empty={empty}
+        table={{ columns: [weekly ? "Week" : "Day", "Remembered", "Again", "Time"], rows: grouped.filter((bucket) => bucket.reviews).map((bucket) => [bucketLabel(bucket, false), bucket.correct, bucket.reviews - bucket.correct, formatDuration(bucket.timeMs)]) }}
+      >
+        <StackedColumns
+          data={grouped}
+          series={[{ key: "correct", label: "remembered", color: ANKI_BLUE }, { key: "again", label: "again", color: MISSED }]}
+          value={(bucket, key) => (key === "correct" ? bucket.correct : bucket.reviews - bucket.correct)}
+          label={bucketLabel}
+        />
+      </ChartCard>
+      {anki.decks.length > 0 && (
+        <ChartCard title="Anki decks" hint="Reviews in this range, by deck">
+          <ul className="flex flex-col">
+            {anki.decks.slice(0, 12).map((deck) => (
+              <li key={deck.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-t-2 border-swan py-3 first:border-t-0 first:pt-0">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-extrabold">{deck.name.split("::").join(" › ")}</p>
+                  <p className="truncate text-xs font-bold text-wolf">{deck.cards.toLocaleString()} cards · {accuracy(deck.correct, deck.reviews)} remembered · {formatDuration(deck.timeMs)}</p>
+                </div>
+                <div className="text-right">
+                  <p className="text-sm font-black">{deck.reviews.toLocaleString()}</p>
+                  <p className="text-xs font-bold text-wolf">reviews</p>
                 </div>
               </li>
             ))}

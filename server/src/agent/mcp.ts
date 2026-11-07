@@ -2,7 +2,7 @@ import { APP_VERSION, BLANK, DEFAULT_HEARTS, EXERCISE_TYPES, DEFAULT_SESSION_SIZ
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { AgentError, commit, readExport, readImportPreview, readLibrary, readInsight, readProgress, readStats, readSubject, report } from "./ops";
+import { AgentError, answerAnki, commit, readAnkiDecks, readAnkiNextCard, readAnkiStatus, redownloadAnkiAgent, syncAnkiAgent, readExport, readImportPreview, readLibrary, readInsight, readProgress, readStats, readSubject, report } from "./ops";
 import { agentFromRequest, RateLimitError, type AgentAuth } from "./tokens";
 
 const exerciseSchema = {
@@ -57,7 +57,7 @@ const tools = [
   },
   {
     name: "hl_get_stats",
-    description: "Practice and level statistics, the same numbers as the user's Statistics page: totals (answers, accuracy, time, streaks, skills mastered), a day-by-day series (answers, correct, time, average mastery), answers by weekday and hour, level ratings over time, and per-subject or per-skill breakdowns.",
+    description: "Practice and level statistics, the same numbers as the user's Statistics page: totals (answers, accuracy, time, streaks, skills mastered), a day-by-day series (answers, correct, time, average mastery), answers by weekday and hour, level ratings over time, and per-subject or per-skill breakdowns. Without subjectId it also returns anki (the linked Anki collection's reviews, retention, due counts and decks; null when none is linked) and combined (haloLesson plus Anki totals). Always say which source a number comes from.",
     inputSchema: {
       type: "object",
       properties: {
@@ -268,6 +268,46 @@ const tools = [
     command: (args: Record<string, unknown>) => ({ op: "importFile", file: args.file, halolesson: args.halolesson, choices: args.choices, folderId: args.folderId }),
   },
   {
+    name: "hl_anki_status",
+    description: "The user's linked Anki account (AnkiWeb or their own sync server): whether one is linked, sync status and error, when it last synced, and how many web reviews haven't reached Anki yet. Linking and unlinking happen in the web Settings only.",
+    inputSchema: { type: "object", properties: {} },
+    run: (auth: AgentAuth) => readAnkiStatus(auth.user.id),
+  },
+  {
+    name: "hl_anki_decks",
+    description: "The linked Anki collection's decks with today's new, learning and review counts (Anki's daily limits applied). Filtered decks are left out.",
+    inputSchema: { type: "object", properties: { tzOffset: { type: "number", description: "Minutes to add to local time to get UTC (JavaScript getTimezoneOffset). Default 0" } } },
+    run: (auth: AgentAuth, args: Record<string, unknown>) => readAnkiDecks(auth.user.id, args),
+  },
+  {
+    name: "hl_anki_next_card",
+    description: "The next Anki card due in a deck (and its subdecks), in Anki's order: learning, reviews, new. Returns the question and answer as HTML documents, the card's reps, and the seconds until it would come back for again, hard, good and easy. card is null when the deck is done for today.",
+    inputSchema: { type: "object", properties: { deckId: { type: "number" }, tzOffset: { type: "number", description: "Minutes to add to local time to get UTC (JavaScript getTimezoneOffset). Default 0" } }, required: ["deckId"] },
+    run: (auth: AgentAuth, args: Record<string, unknown>) => readAnkiNextCard(auth.user.id, args),
+  },
+  {
+    name: "hl_anki_answer",
+    description: "Grade an Anki card the user just studied with you: rating 1 again, 2 hard, 3 good, 4 easy, plus the reps hl_anki_next_card returned. Scheduled exactly as Anki would (FSRS or SM-2, per the deck's preset). Only grade what the user actually answered. The review is saved here and reaches Anki on the next sync.",
+    inputSchema: {
+      type: "object",
+      properties: { cardId: { type: "number" }, rating: { type: "integer", enum: [1, 2, 3, 4] }, reps: { type: "integer" }, takenMs: { type: "integer", description: "Time the user spent on the card" }, tzOffset: { type: "number", description: "Minutes to add to local time to get UTC (JavaScript getTimezoneOffset). Default 0" } },
+      required: ["cardId", "rating", "reps"],
+    },
+    run: (auth: AgentAuth, args: Record<string, unknown>) => answerAnki(auth.user.id, args),
+  },
+  {
+    name: "hl_anki_sync",
+    description: "Start an Anki sync: sends web reviews to Anki (a normal sync, like Anki desktop's) and loads changes from the user's other devices. Runs in the background; poll hl_anki_status until busy is false.",
+    inputSchema: { type: "object", properties: {} },
+    run: (auth: AgentAuth) => syncAnkiAgent(auth.user.id),
+  },
+  {
+    name: "hl_anki_download",
+    description: "Replace the downloaded Anki collection with Anki's copy (needed when hl_anki_status says conflict or needs_download). Refused while web reviews are waiting to reach Anki: only the user can choose to discard those, in the web app.",
+    inputSchema: { type: "object", properties: {} },
+    run: (auth: AgentAuth) => redownloadAnkiAgent(auth.user.id),
+  },
+  {
     name: "hl_report_problem",
     description: "Report a bug or confusing behavior in this API to the server owner (max 2048 characters, never include the token).",
     inputSchema: { type: "object", properties: { message: { type: "string" } }, required: ["message"] },
@@ -293,7 +333,7 @@ function createServer(auth: AgentAuth): Server {
     const args = request.params.arguments ?? {};
     try {
       const result = "run" in tool && tool.run
-        ? tool.run(auth, args)
+        ? await tool.run(auth, args)
         : commit(auth.user.id, { requestId: args.requestId, expectedRevision: args.expectedRevision, command: tool.command!(args) });
       return { content: [{ type: "text", text: JSON.stringify(result) }] };
     } catch (error) {

@@ -1,5 +1,6 @@
 import { DEFAULT_UNLOCK_IN_ORDER, DEFAULT_UNLOCK_TIER, isSubjectIcon, isSubjectType, isTier, medalFor, TIERS, type Tier, libraryStates, MAX_NOTES_LENGTH, purgeDate, SUBJECT_COLORS, SUBJECT_ICONS, type ExerciseType, type ItemKind, type SubjectColor, type SubjectIcon, type SubjectType } from "@halolesson/shared";
 import { buildExport, checkImportOptions, HEX_COLOR, importSubjects, list, parseExercise, parseImport, previewImport, record, text, type ParsedImport } from "../dataExport";
+import { ankiDecks, ankiLinked, ankiNextCard, ankiStatus, answerAnkiCard, redownloadAnki, syncAnki } from "../anki";
 import { readUpload } from "../halolessonFile";
 import { db } from "../db";
 import { answerText, contentFields, contentJson, correctAnswerText } from "../exercises";
@@ -641,4 +642,47 @@ export function report(userId: string, tokenId: string | null, body: unknown): {
   })();
   console.warn(`[agent report] user ${userId}: ${message}`);
   return { received: true };
+}
+
+// ---------- Anki (the same service as the web's Flashcards page) ----------
+// Linking needs the user's Anki password, so it stays in the web Settings.
+
+function ankiCall<T>(userId: string, run: () => T): T {
+  if (!ankiLinked(userId)) throw new AgentError("No Anki account is linked. Ask the user to link one in Settings > Anki", 404, "NOT_FOUND");
+  const fail = (error: unknown): never => {
+    if (error instanceof AgentError) throw error;
+    const message = error instanceof Error ? error.message : "Anki request failed";
+    throw new AgentError(message, message.endsWith("not found") ? 404 : 400, message.endsWith("not found") ? "NOT_FOUND" : "INVALID");
+  };
+  try {
+    const result = run();
+    return (result instanceof Promise ? result.catch(fail) : result) as T;
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export function readAnkiStatus(userId: string) {
+  return ankiStatus(userId);
+}
+
+export function readAnkiDecks(userId: string, input: { tzOffset?: unknown }) {
+  return ankiCall(userId, () => ankiDecks(userId, input));
+}
+
+export function readAnkiNextCard(userId: string, input: { deckId?: unknown; tzOffset?: unknown }) {
+  return ankiCall(userId, () => ankiNextCard(userId, { deckId: input.deckId, tzOffset: input.tzOffset }));
+}
+
+export function answerAnki(userId: string, input: unknown) {
+  return ankiCall(userId, () => answerAnkiCard(userId, record(input, "Body")));
+}
+
+export function syncAnkiAgent(userId: string) {
+  return ankiCall(userId, () => syncAnki(userId));
+}
+
+// Never discards web reviews that haven't reached Anki: that is the user's call.
+export function redownloadAnkiAgent(userId: string) {
+  return ankiCall(userId, () => redownloadAnki(userId, { discardPending: false }));
 }

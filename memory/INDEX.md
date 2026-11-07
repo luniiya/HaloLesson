@@ -16,9 +16,11 @@
 
 ## anki
 - [User Anki server](anki/user-anki-server.md) — anki.luniiya.me holds the user's REAL collection; non-destructive calls only; default URL AnkiWeb
-- [Anki link feature](anki/anki-link-feature.md) — Settings link, Flashcards tab under Learn (only when linked), merged labelled stats, never store password
+- [Anki link feature](anki/anki-link-feature.md) — Settings link, Flashcards tab under Learn (only when linked), merged labelled stats, never store password (user tests UI themselves)
 - [Anki sync protocol](anki/anki-sync-protocol.md) — v11 sync over zstd JSON, schema 18, normal sync steps, never full upload
 - [Anki scheduler port](anki/anki-scheduler-port.md) — scheduler.ts matches Python Anki exactly (SM-2 + FSRS, fuzz off); own fuzz RNG
+- [Download bumps usn](anki/anki-sync-download-bumps-usn.md) — /sync/download increments server usn+mod; store file col.mod; send rows with meta.usn taken just before start
+- [Anki review keys](anki/anki-review-keys.md) — configurable show/again/hard/good/easy keys, per device localStorage, no agent op
 
 ## user
 - [User preferences](user/preferences.md) — token-conscious, casual; NO unrequested bwl visual checks

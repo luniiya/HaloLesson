@@ -1,4 +1,5 @@
 import { libraryStates, medalFor, STATS_RANGES, TIERS, type Stats, type StatsDay, type StatsItem, type StatsSkill, type Subject } from "@halolesson/shared";
+import { withAnkiStats } from "./anki";
 import { db } from "./db";
 import { getLibrary } from "./library";
 import { getSubject } from "./subjects";
@@ -183,7 +184,7 @@ export function getStats(userId: string, options: StatsOptions = {}): Stats {
     lastPracticedAt: skill.last_practiced_at,
   })) : [];
 
-  return {
+  const result: Stats = {
     subjectId,
     days,
     from,
@@ -206,7 +207,11 @@ export function getStats(userId: string, options: StatsOptions = {}): Stats {
     levels,
     items,
     skills: skillStats,
+    anki: null,
+    combined: null,
   };
+  // Anki reviews are a separate source: only on the all-subjects view.
+  return subjectId ? result : withAnkiStats(userId, result, activeDays, tzOffset);
 }
 
 const round = (value: number) => Math.round(value * 1000) / 1000;

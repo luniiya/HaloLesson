@@ -20,8 +20,9 @@ import {
   userCount,
   userFromRequest,
 } from "./auth";
+import { ankiDecks, ankiNextCard, ankiStatus, answerAnkiCard, linkAnki, redownloadAnki, sweepOrphans, syncAnki, unlinkAnki } from "./anki";
 import { handleMcp } from "./agent/mcp";
-import { AgentError, commit, readExport, readImportPreview, readLibrary, readInsight, readProgress, readStats, readSubject, report } from "./agent/ops";
+import { AgentError, answerAnki, commit, readAnkiDecks, readAnkiNextCard, readAnkiStatus, redownloadAnkiAgent, syncAnkiAgent, readExport, readImportPreview, readLibrary, readInsight, readProgress, readStats, readSubject, report } from "./agent/ops";
 import { buildAgentPrompt, buildAgentSpec } from "./agent/prompt";
 import { agentFromRequest, createAgentToken, listAgentTokens, RateLimitError, revokeAgentToken, type AgentAuth } from "./agent/tokens";
 import { buildExport, checkImportOptions, getExportStats, importSubjects, parseImport, previewImport } from "./dataExport";
@@ -162,6 +163,15 @@ async function agentRoute(req: Request, handler: (auth: AgentAuth) => unknown, s
     if (error instanceof SyntaxError) return Response.json({ error: "Invalid JSON body", code: "INVALID" }, { status: 400 });
     const message = error instanceof Error ? error.message : "Something went wrong";
     return Response.json({ error: message, code: message.endsWith("not found") ? "NOT_FOUND" : "INVALID" }, { status: message.endsWith("not found") ? 404 : 400 });
+  }
+}
+
+// A signed-in user's JSON route.
+async function userRoute(req: Request, handler: (user: User) => unknown) {
+  try {
+    return Response.json(await handler(requireUser(req)));
+  } catch (error) {
+    return errorResponse(error);
   }
 }
 
@@ -429,6 +439,19 @@ const server = Bun.serve({
     "/api/agent/commits": {
       POST: (req) => agentRoute(req, async (auth) => commit(auth.user.id, await req.json())),
     },
+    "/api/agent/anki": (req) => agentRoute(req, (auth) => readAnkiStatus(auth.user.id)),
+    "/api/agent/anki/decks": (req) => agentRoute(req, (auth) => readAnkiDecks(auth.user.id, { tzOffset: new URL(req.url).searchParams.get("tzOffset") })),
+    "/api/agent/anki/decks/:id/next": (req) => agentRoute(req, (auth) =>
+      readAnkiNextCard(auth.user.id, { deckId: req.params.id, tzOffset: new URL(req.url).searchParams.get("tzOffset") })),
+    "/api/agent/anki/answer": {
+      POST: (req) => agentRoute(req, async (auth) => answerAnki(auth.user.id, await req.json())),
+    },
+    "/api/agent/anki/sync": {
+      POST: (req) => agentRoute(req, (auth) => syncAnkiAgent(auth.user.id)),
+    },
+    "/api/agent/anki/download": {
+      POST: (req) => agentRoute(req, (auth) => redownloadAnkiAgent(auth.user.id)),
+    },
     "/api/agent/reports": {
       POST: (req) => agentRoute(req, async (auth) => report(auth.user.id, auth.tokenId, await req.json()), 201),
     },
@@ -638,6 +661,28 @@ const server = Bun.serve({
         return errorResponse(error);
       }
     },
+    // Anki link (see anki/index.ts). The agent API has the same operations.
+    "/api/anki": {
+      GET: (req) => userRoute(req, (user) => ankiStatus(user.id)),
+      DELETE: (req) => userRoute(req, (user) => unlinkAnki(user.id, { discardPending: new URL(req.url).searchParams.get("discardPending") === "1" })),
+    },
+    "/api/anki/link": {
+      POST: (req) => userRoute(req, async (user) => linkAnki(user.id, await body(req))),
+    },
+    "/api/anki/sync": {
+      POST: (req) => userRoute(req, async (user) => syncAnki(user.id, await body(req))),
+    },
+    "/api/anki/download": {
+      POST: (req) => userRoute(req, async (user) => redownloadAnki(user.id, await body(req))),
+    },
+    "/api/anki/decks": (req) => userRoute(req, (user) => ankiDecks(user.id, { tzOffset: new URL(req.url).searchParams.get("tzOffset") })),
+    "/api/anki/decks/:id/next": (req) => userRoute(req, (user) => {
+      const params = new URL(req.url).searchParams;
+      return ankiNextCard(user.id, { deckId: req.params.id, tzOffset: params.get("tzOffset"), dark: params.get("dark") });
+    }),
+    "/api/anki/answer": {
+      POST: (req) => userRoute(req, async (user) => answerAnkiCard(user.id, await body(req))),
+    },
     "/api/sessions/:id/answer": {
       POST: async (req) => {
         try {
@@ -666,6 +711,7 @@ const server = Bun.serve({
 });
 
 purgeTrash();
+sweepOrphans();
 setInterval(() => purgeTrash(), 60 * 60 * 1000).unref();
 
 console.log(`haloLesson server listening on http://localhost:${server.port}`);

@@ -1,0 +1,233 @@
+// The Anki link, shared by the web routes (/api/anki/*) and the agent API, so
+// both always behave the same. See sync.ts for what touches the sync server.
+import { ANKIWEB_SYNC_URL, type AnkiDeck, type AnkiStatus, type AnkiStudyQueue, type Stats, type StatsAnki, type StatsCombined } from "@halolesson/shared";
+import { existsSync } from "node:fs";
+import { Collection } from "./collection";
+import { normaliseEndpoint, SyncClient } from "./protocol";
+import { cardDocument } from "./render";
+import { answer, deckCounts, studyQueue } from "./review";
+import { ankiStats, combineStats } from "./stats";
+import { deleteAccount, getAccount, mirrorPath, saveAccount, sweepOrphans, type AccountRow } from "./store";
+import { getFetcher, isBusy, mirrorBytes, pendingReviews, startDownload, startSync, waitForJob } from "./sync";
+
+export { sweepOrphans, waitForJob };
+
+const MAX_FIELD = 200;
+
+function text(value: unknown, name: string, max = MAX_FIELD) {
+  if (typeof value !== "string" || !value.trim()) throw new Error(`${name} is required`);
+  if (value.length > max) throw new Error(`${name} is too long`);
+  return value;
+}
+
+export function checkTzOffset(value: unknown): number {
+  const offset = value === undefined || value === null || value === "" ? 0 : Number(value);
+  if (!Number.isInteger(offset) || Math.abs(offset) > 14 * 60) throw new Error("tzOffset must be whole minutes between -840 and 840");
+  return offset;
+}
+
+function statusOf(row: AccountRow | null, userId: string): AnkiStatus {
+  if (!row) {
+    return {
+      linked: false, username: null, endpoint: null, ankiWeb: false, status: null, error: null, linkedAt: null, syncedAt: null,
+      downloadedAt: null, ready: false, busy: false, pendingReviews: 0, collectionBytes: 0,
+    };
+  }
+  const ready = existsSync(mirrorPath(userId));
+  return {
+    linked: true,
+    username: row.username,
+    endpoint: row.endpoint,
+    ankiWeb: row.endpoint === ANKIWEB_SYNC_URL,
+    status: row.status as AnkiStatus["status"],
+    error: row.error,
+    linkedAt: row.linked_at,
+    syncedAt: row.synced_at,
+    downloadedAt: row.downloaded_at,
+    ready,
+    busy: isBusy(userId),
+    pendingReviews: ready ? pendingReviews(userId) : 0,
+    collectionBytes: mirrorBytes(userId),
+  };
+}
+
+export function ankiStatus(userId: string): AnkiStatus {
+  return statusOf(getAccount(userId), userId);
+}
+
+export function ankiLinked(userId: string) {
+  return getAccount(userId) !== null;
+}
+
+function requireAccount(userId: string) {
+  const row = getAccount(userId);
+  if (!row) throw new Error("No Anki account is linked. Link one in Settings > Anki");
+  return row;
+}
+
+// Background jobs report their outcome through the account status; the
+// rejection is only logged without the reason's details leaking anywhere else.
+function background(job: Promise<void>) {
+  job.catch(() => {});
+}
+
+// Trades the username and password for Anki's sync key (the password is
+// never stored), then downloads the collection in the background.
+export async function linkAnki(userId: string, input: { endpoint?: unknown; username?: unknown; password?: unknown }): Promise<AnkiStatus> {
+  const username = text(input.username, "Username").trim();
+  const password = text(input.password, "Password", 1000);
+  const endpoint = normaliseEndpoint(typeof input.endpoint === "string" ? input.endpoint : "");
+  if (getAccount(userId)) throw new Error("An Anki account is already linked. Unlink it first");
+  const client = new SyncClient(endpoint, "", getFetcher(), 20_000);
+  const key = await client.login(username, password);
+  const meta = await client.meta();
+  if (!meta.cont) throw new Error(meta.msg || "The sync server refused this client");
+  saveAccount(userId, username, client.endpoint, key);
+  background(startDownload(userId, true));
+  return ankiStatus(userId);
+}
+
+// Forgets the key and the downloaded collection. Nothing changes in Anki.
+export function unlinkAnki(userId: string, input: { discardPending?: unknown } = {}) {
+  requireAccount(userId);
+  if (isBusy(userId)) throw new Error("Anki is syncing. Try again when it finishes");
+  const pending = existsSync(mirrorPath(userId)) ? pendingReviews(userId) : 0;
+  if (pending > 0 && input.discardPending !== true) {
+    throw new Error(`${pending} web review${pending === 1 ? "" : "s"} haven't reached Anki yet. Sync first, or unlink with discardPending to drop them`);
+  }
+  deleteAccount(userId);
+  return ankiStatus(userId);
+}
+
+// Starts a sync (push pending reviews, then refresh). With wait, resolves
+// when it finishes; the outcome is in the returned status either way.
+export async function syncAnki(userId: string, input: { wait?: unknown } = {}): Promise<AnkiStatus> {
+  requireAccount(userId);
+  const job = startSync(userId);
+  if (input.wait === true) await job.catch(() => {});
+  else background(job);
+  return ankiStatus(userId);
+}
+
+// Replaces the downloaded collection with Anki's copy. Needed after a
+// conflict; discardPending drops web reviews that haven't reached Anki.
+export async function redownloadAnki(userId: string, input: { discardPending?: unknown; wait?: unknown } = {}): Promise<AnkiStatus> {
+  requireAccount(userId);
+  if (isBusy(userId)) throw new Error("Anki is syncing. Try again when it finishes");
+  const job = startDownload(userId, input.discardPending === true);
+  if (input.wait === true) await job.catch(() => {});
+  else background(job);
+  return ankiStatus(userId);
+}
+
+function openMirror<T>(userId: string, write: boolean, run: (col: Collection) => T): T {
+  const row = requireAccount(userId);
+  if (!existsSync(mirrorPath(userId))) {
+    throw new Error(row.status === "downloading" || isBusy(userId) ? "Your Anki collection is still downloading" : "Your Anki collection isn't downloaded. Sync to download it");
+  }
+  if (write) {
+    if (isBusy(userId)) throw new Error("Anki is syncing. Try again in a moment");
+    if (row.status === "conflict" || row.status === "needs_download") throw new Error(row.error ?? "Download your Anki collection again before studying");
+  }
+  const col = new Collection(mirrorPath(userId), !write);
+  try {
+    return run(col);
+  } finally {
+    col.close();
+  }
+}
+
+function timingFor(col: Collection, tzOffset: number, nowMs = Date.now()) {
+  return col.timing(Math.floor(nowMs / 1000), tzOffset);
+}
+
+export function ankiDecks(userId: string, input: { tzOffset?: unknown } = {}): AnkiDeck[] {
+  const tzOffset = checkTzOffset(input.tzOffset);
+  return openMirror(userId, false, (col) => deckCounts(col, timingFor(col, tzOffset)));
+}
+
+function deckId(value: unknown) {
+  const id = Number(value);
+  if (!Number.isSafeInteger(id)) throw new Error("deckId must be an Anki deck id");
+  return id;
+}
+
+export function ankiNextCard(userId: string, input: { deckId?: unknown; tzOffset?: unknown; dark?: unknown }): AnkiStudyQueue {
+  const tzOffset = checkTzOffset(input.tzOffset);
+  const id = deckId(input.deckId);
+  const dark = input.dark === true || input.dark === "1" || input.dark === "true";
+  return openMirror(userId, false, (col) => {
+    const queue = studyQueue(col, id, timingFor(col, tzOffset));
+    const card = queue.card;
+    return {
+      deckId: queue.deckId,
+      deckName: queue.deckName,
+      counts: queue.counts,
+      skipped: queue.skipped,
+      card: card && {
+        cardId: card.cardId,
+        noteId: card.noteId,
+        deckId: card.deckId,
+        deckName: card.deckName,
+        reps: card.reps,
+        kind: card.kind,
+        questionHtml: cardDocument(card.question, card.css, card.ord, dark),
+        answerHtml: cardDocument(card.answer, card.css, card.ord, dark),
+        intervals: card.intervals,
+      },
+    };
+  });
+}
+
+// Records one answer in the downloaded collection; the next sync sends it to Anki.
+export function answerAnkiCard(userId: string, input: { cardId?: unknown; rating?: unknown; reps?: unknown; takenMs?: unknown; tzOffset?: unknown }) {
+  const tzOffset = checkTzOffset(input.tzOffset);
+  const cardId = Number(input.cardId);
+  const rating = Number(input.rating);
+  const reps = Number(input.reps);
+  if (!Number.isSafeInteger(cardId)) throw new Error("cardId must be an Anki card id");
+  if (![1, 2, 3, 4].includes(rating)) throw new Error("Rating must be 1 (again), 2 (hard), 3 (good) or 4 (easy)");
+  if (!Number.isInteger(reps) || reps < 0) throw new Error("reps must be the card's reps from the shown card");
+  const now = Date.now();
+  const result = openMirror(userId, true, (col) =>
+    answer(col, { cardId, rating: rating as 1 | 2 | 3 | 4, reps, takenMs: Number(input.takenMs) || 0 }, timingFor(col, tzOffset, now), now),
+  );
+  return { ...result, pendingReviews: pendingReviews(userId) };
+}
+
+export interface AnkiStatsResult {
+  anki: StatsAnki;
+  ankiDays: Set<string>;
+}
+
+// Anki statistics for the Statistics page, or null when there is nothing to show.
+export function ankiStatsFor(userId: string, input: { from: string; to: string; tzOffset: number }): AnkiStatsResult | null {
+  const row = getAccount(userId);
+  if (!row || !existsSync(mirrorPath(userId))) return null;
+  try {
+    const col = new Collection(mirrorPath(userId), true);
+    try {
+      const { activeDays, ...anki } = ankiStats(col, { ...input, username: row.username, syncedAt: row.synced_at, nowMs: Date.now() });
+      return { anki, ankiDays: activeDays };
+    } finally {
+      col.close();
+    }
+  } catch {
+    // A damaged or half-replaced file must not break the Statistics page.
+    return null;
+  }
+}
+
+// Adds Anki statistics and the combined totals to haloLesson's own.
+export function withAnkiStats(userId: string, stats: Stats, haloDays: Set<string>, tzOffset: number): Stats {
+  const result = ankiStatsFor(userId, { from: stats.from, to: stats.to, tzOffset });
+  if (!result) return stats;
+  const combined: StatsCombined = combineStats(stats, result.anki, result.ankiDays, haloDays);
+  return { ...stats, anki: result.anki, combined };
+}
+
+// Kept for the data export: the link itself, never the key.
+export function ankiLinkForExport(userId: string) {
+  const row = getAccount(userId);
+  return row ? { endpoint: row.endpoint, username: row.username, linkedAt: row.linked_at } : null;
+}

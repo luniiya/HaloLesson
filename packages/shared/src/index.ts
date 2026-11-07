@@ -543,6 +543,15 @@ export interface ExportFile {
   // Missing in files made before folders existed.
   folders?: ExportFolder[];
   subjects: ExportSubject[];
+  // Backups only: which Anki account was linked. Never the sync key, so an
+  // import can't relink it; the user signs in to Anki again.
+  anki?: ExportAnkiLink | null;
+}
+
+export interface ExportAnkiLink {
+  endpoint: string;
+  username: string;
+  linkedAt: string;
 }
 
 // What to do with one subject of a file: add it as a new copy, update the
@@ -686,4 +695,118 @@ export interface Stats {
   levels: Array<{ subjectId: string; level: number | null; at: string }>;
   items: StatsItem[];
   skills: StatsSkill[];
+  // The linked Anki collection's reviews over the same range (null when no
+  // Anki account is linked, its collection isn't downloaded yet, or the
+  // stats are for one subject).
+  anki: StatsAnki | null;
+  // haloLesson answers plus Anki reviews (null without Anki stats).
+  combined: StatsCombined | null;
+}
+
+// ---------- Anki ----------
+
+export const ANKIWEB_SYNC_URL = "https://sync.ankiweb.net/";
+
+export type AnkiSyncStatus = "idle" | "downloading" | "syncing" | "error" | "needs_download" | "conflict";
+
+export interface AnkiStatus {
+  linked: boolean;
+  username: string | null;
+  // The sync server address; AnkiWeb's is ANKIWEB_SYNC_URL.
+  endpoint: string | null;
+  ankiWeb: boolean;
+  status: AnkiSyncStatus | null;
+  error: string | null;
+  linkedAt: string | null;
+  syncedAt: string | null;
+  downloadedAt: string | null;
+  // The collection is downloaded and cards can be studied.
+  ready: boolean;
+  busy: boolean;
+  // Web reviews not yet sent to Anki.
+  pendingReviews: number;
+  collectionBytes: number;
+}
+
+export interface AnkiDeck {
+  id: number;
+  name: string; // "Parent::Child"
+  depth: number;
+  newCount: number;
+  learnCount: number;
+  reviewCount: number;
+}
+
+export type AnkiCardKind = "new" | "learn" | "review" | "relearn";
+
+export interface AnkiStudyCard {
+  cardId: number;
+  noteId: number;
+  deckId: number;
+  deckName: string;
+  reps: number;
+  kind: AnkiCardKind;
+  // Self-contained HTML documents for a sandboxed frame.
+  questionHtml: string;
+  answerHtml: string;
+  // Seconds until the card comes back for Again, Hard, Good, Easy.
+  intervals: [number, number, number, number];
+}
+
+export interface AnkiStudyQueue {
+  deckId: number;
+  deckName: string;
+  counts: { newCount: number; learnCount: number; reviewCount: number };
+  card: AnkiStudyCard | null;
+  // Cards Anki must prepare first (FSRS on, no memory state yet).
+  skipped: number;
+}
+
+export interface StatsAnkiDay {
+  date: string;
+  reviews: number;
+  correct: number;
+  timeMs: number;
+}
+
+export interface StatsAnkiDeck {
+  id: number;
+  name: string;
+  reviews: number;
+  correct: number;
+  timeMs: number;
+  cards: number;
+}
+
+export interface StatsAnki {
+  username: string;
+  syncedAt: string | null;
+  totals: {
+    reviews: number;
+    // Answered other than Again.
+    correct: number;
+    timeMs: number;
+    studyDays: number;
+    // Share of mature-and-young review answers (not learning) other than Again, 0 to 1; null without any.
+    retention: number | null;
+    newCards: number;
+    currentStreak: number;
+    longestStreak: number;
+    cards: number;
+  };
+  // Cards due today across all decks (Anki's deck limits applied per top-level deck).
+  due: { newCount: number; learnCount: number; reviewCount: number };
+  daily: StatsAnkiDay[];
+  weekdays: number[];
+  hours: number[];
+  decks: StatsAnkiDeck[];
+}
+
+export interface StatsCombined {
+  answered: number;
+  correct: number;
+  timeMs: number;
+  activeDays: number;
+  currentStreak: number;
+  longestStreak: number;
 }

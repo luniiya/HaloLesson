@@ -17,6 +17,7 @@
     "test:subjects": "bun test test/subjects",
     "test:stats": "bun test test/stats",
     "test:graph": "bun test test/graph",
+    "test:anki": "bun test test/anki",
     "seed:graph": "bun scripts/seedGraph.ts"
   },
   "dependencies": {
