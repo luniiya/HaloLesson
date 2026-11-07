@@ -20,7 +20,8 @@
 - [Anki sync protocol](anki/anki-sync-protocol.md) — v11 sync over zstd JSON, schema 18, normal sync steps, never full upload
 - [Anki scheduler port](anki/anki-scheduler-port.md) — scheduler.ts matches Python Anki exactly (SM-2 + FSRS, fuzz off); own fuzz RNG
 - [Download bumps usn](anki/anki-sync-download-bumps-usn.md) — /sync/download increments server usn+mod; store file col.mod; send rows with meta.usn taken just before start
-- [Anki review keys](anki/anki-review-keys.md) — configurable show/again/hard/good/easy keys, per device localStorage, no agent op
+- [Anki review keys](anki/anki-review-keys.md) — configurable show/again/hard/good/easy keys, saved on the account (was per device), agent tool hl_anki_set_review_key
+- [Anki agents read-only](anki/anki-agents-read-only.md) — agents can't answer cards, sync or download; web only (user's explicit exception)
 
 ## user
 - [User preferences](user/preferences.md) — token-conscious, casual; NO unrequested bwl visual checks
@@ -44,10 +45,12 @@
 - [Agent tab](halolesson/agent-tab.md) — Connect agent is a /agent tab, not a popup
 - [PWA](halolesson/pwa.md) — installable: manifest, icons, sw.js (API never cached), prod-only registration
 - [Export format v2](halolesson/export-format-v2.md) — .halo zip; subject page = share one, settings = full backup; ask on re-import; preview+pick
+- [Export skips trash](halolesson/export-skips-trash.md) — trash (incl. inside trashed folders) never exported/shared; stats match; subjectState() in library.ts
 - [Skill graph vision](halolesson/skill-graph-vision.md) — subject page = 2D skill graph like the Map of Mathematics; server-side layout; prereq lock setting; edit mode
 - [Skill levels vision](halolesson/skill-levels-vision.md) — 4 tiers, hearts, gold/silver/copper decay, procedural generators, recommender, retry wrong answers
 - [Recommender research](halolesson/recommender-research.md) — FSRS, Duolingo HLR, Elo, misconception tagging, QuickJS sandbox for generators
 - [LaTeX math](halolesson/latex-math.md) — KaTeX, trust off, $…$ / $$…$$ in exercise text; agents told in prompt/spec/MCP
 - [Start flag](halolesson/start-flag.md) — start is a flag node linked to start skills via id "start", subject accent color, halo shading
 - [Book artwork WebGL](halolesson/book-artwork-webgl.md) — spinning book is three.js (book3d.ts, lazy chunk); halo/base still flat CSS
+- [Docker](halolesson/docker.md) — Dockerfile + compose like recoral, all data in /data (bind mount ./docker-data), GHCR workflow
 - [Exercise answer types](halolesson/exercise-answer-types.md) — order, match, fill_blanks added; one module server/src/exercises.ts

@@ -1,9 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { IconCards, IconRefresh } from "@tabler/icons-react";
-import { ANKIWEB_SYNC_URL, type AnkiStatus } from "@halolesson/shared";
+import { ANKIWEB_SYNC_URL, DEFAULT_ANKI_REVIEW_KEYS, UNBINDABLE_REVIEW_KEYS, type AnkiStatus } from "@halolesson/shared";
 import { api } from "$lib/api";
-import { bindReviewKey, DEFAULT_REVIEW_KEYS, formatBytes, keyLabel, refreshAnki, resetReviewKeys, REVIEW_ACTIONS, setAnkiStatus, useAnkiStatus, useReviewKeys, type ReviewAction } from "$lib/anki";
+import { formatBytes, keyLabel, refreshAnki, resetReviewKeys, REVIEW_ACTIONS, saveReviewKey, setAnkiStatus, useAnkiStatus, useReviewKeys, type ReviewAction } from "$lib/anki";
 import { formatRelative } from "$lib/server";
 import Button from "../../components/Button";
 import ConfirmDialog from "../../components/ConfirmDialog";
@@ -170,11 +170,11 @@ function LinkedCard({ status }: { status: AnkiStatus }) {
   );
 }
 
-// Click a key, then press the new one (Escape cancels). Saved on this device.
+// Click a key, then press the new one (Escape cancels). Saved on the account.
 function ReviewKeysCard() {
   const keys = useReviewKeys();
   const [listening, setListening] = useState<ReviewAction | null>(null);
-  const changed = REVIEW_ACTIONS.some(({ action }) => keys[action] !== DEFAULT_REVIEW_KEYS[action]);
+  const changed = REVIEW_ACTIONS.some(({ action }) => keys[action] !== DEFAULT_ANKI_REVIEW_KEYS[action]);
 
   useEffect(() => {
     if (window.location.hash === "#keys") document.getElementById("keys")?.scrollIntoView({ block: "start" });
@@ -183,10 +183,10 @@ function ReviewKeysCard() {
   useEffect(() => {
     if (!listening) return;
     const onKey = (event: KeyboardEvent) => {
-      if (["Shift", "Control", "Alt", "Meta", "Tab"].includes(event.key)) return;
+      if (event.key !== "Escape" && UNBINDABLE_REVIEW_KEYS.includes(event.key)) return;
       event.preventDefault();
       event.stopPropagation();
-      if (event.key !== "Escape") bindReviewKey(listening, event.key);
+      if (event.key !== "Escape") void saveReviewKey(listening, event.key);
       setListening(null);
     };
     window.addEventListener("keydown", onKey, true);
@@ -198,9 +198,9 @@ function ReviewKeysCard() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <h2 className="settings-card-title">Review keys</h2>
-          <p className="settings-card-hint">Keyboard shortcuts while studying flashcards, saved on this device. Once the answer shows, the show-answer key also answers Good, as in Anki.</p>
+          <p className="settings-card-hint">Keyboard shortcuts while studying flashcards, saved on your account so every device uses them. Once the answer shows, the show-answer key also answers Good, as in Anki.</p>
         </div>
-        {changed && <Button variant="ghost" className="shrink-0" onClick={resetReviewKeys}>Reset</Button>}
+        {changed && <Button variant="ghost" className="shrink-0" onClick={() => void resetReviewKeys()}>Reset</Button>}
       </div>
       <ul className="grid gap-2 sm:grid-cols-5">
         {REVIEW_ACTIONS.map(({ action, label }) => (

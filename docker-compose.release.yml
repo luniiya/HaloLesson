@@ -1,0 +1,22 @@
+# The file an end user actually downloads and runs (see README's Quick Start),
+# pulling the pre-built image from GHCR instead of building from source. The
+# repo's own docker-compose.yml still builds locally with `build: .`; this is
+# the "just run it" version, kept in sync by hand, not templated.
+name: halolesson
+
+services:
+  halolesson:
+    image: ghcr.io/luniiya/halolesson:${HALOLESSON_VERSION:-latest}
+    ports:
+      - "${HALOLESSON_PORT:-7246}:7246"
+    environment:
+      - PORT=7246
+      - DATA_DIR=/data
+      - PUBLIC_URL=${HALOLESSON_PUBLIC_URL:-}
+      - COOKIE_SECURE=${HALOLESSON_COOKIE_SECURE:-0}
+    volumes:
+      # Bind mount, not a named volume: the database and downloaded Anki
+      # collections live somewhere obvious and easy to back up (right next to
+      # this file by default). Change HALOLESSON_DATA_LOCATION in .env to move it.
+      - ${HALOLESSON_DATA_LOCATION:-./data}:/data
+    restart: unless-stopped

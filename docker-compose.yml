@@ -1,0 +1,20 @@
+name: halolesson
+
+services:
+  halolesson:
+    build: .
+    ports:
+      - "${HALOLESSON_PORT:-7246}:7246"
+    environment:
+      - PORT=7246
+      - DATA_DIR=/data
+      # Set both when serving over HTTPS behind a reverse proxy (see .env.example).
+      - PUBLIC_URL=${HALOLESSON_PUBLIC_URL:-}
+      - COOKIE_SECURE=${HALOLESSON_COOKIE_SECURE:-0}
+    volumes:
+      # Bind mount, not a named volume: the database and downloaded Anki
+      # collections live somewhere obvious and easy to back up, not buried
+      # under Docker's own /var/lib/docker/volumes/. A folder of its own
+      # (git-ignored) rather than ./data, which a local `bun run dev` uses.
+      - ${HALOLESSON_DATA_LOCATION:-./docker-data}:/data
+    restart: unless-stopped

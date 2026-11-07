@@ -1,11 +1,11 @@
 import { DEFAULT_UNLOCK_IN_ORDER, DEFAULT_UNLOCK_TIER, isSubjectIcon, isSubjectType, isTier, medalFor, TIERS, type Tier, libraryStates, MAX_NOTES_LENGTH, purgeDate, SUBJECT_COLORS, SUBJECT_ICONS, type ExerciseType, type ItemKind, type SubjectColor, type SubjectIcon, type SubjectType } from "@halolesson/shared";
 import { buildExport, checkImportOptions, HEX_COLOR, importSubjects, list, parseExercise, parseImport, previewImport, record, text, type ParsedImport } from "../dataExport";
-import { ankiDecks, ankiLinked, ankiNextCard, ankiStatus, answerAnkiCard, redownloadAnki, syncAnki } from "../anki";
+import { ankiDecks, ankiLinked, ankiNextCard, ankiStatus, updateReviewKeys } from "../anki";
 import { readUpload } from "../halolessonFile";
 import { db } from "../db";
 import { answerText, contentFields, contentJson, correctAnswerText } from "../exercises";
 import { bumpRevision, libraryRevision, notifyLibrary } from "../events";
-import { createFolder, getLibrary, moveItem, restoreItem, setArchived, trashItem, updateFolder } from "../library";
+import { createFolder, getLibrary, moveItem, restoreItem, setArchived, subjectState, trashItem, updateFolder } from "../library";
 import { checkStatsOptions, getStats } from "../stats";
 import { checkLevel, getSubject, nextPosition, recordLevel } from "../subjects";
 import { skillInsight } from "../recommender";
@@ -163,7 +163,10 @@ interface MistakeRow extends ExerciseRow {
 // The same file the web app downloads, as JSON: one subject or tracker to
 // share (content only), or the whole account as a backup with progress.
 export function readExport(userId: string, subjectId?: string) {
-  if (subjectId && !db.query("SELECT 1 FROM subjects WHERE id = ? AND user_id = ? AND deleted_at IS NULL").get(subjectId, userId)) throw notFound("Subject");
+  if (subjectId) {
+    const state = subjectState(userId, subjectId);
+    if (state === null || state === "trashed") throw notFound("Subject");
+  }
   return buildExport(userId, subjectId);
 }
 
@@ -645,7 +648,8 @@ export function report(userId: string, tokenId: string | null, body: unknown): {
 }
 
 // ---------- Anki (the same service as the web's Flashcards page) ----------
-// Linking needs the user's Anki password, so it stays in the web Settings.
+// Agents only look: the user answers cards and syncs in the web app, and links
+// and unlinks there too (that needs the Anki password).
 
 function ankiCall<T>(userId: string, run: () => T): T {
   if (!ankiLinked(userId)) throw new AgentError("No Anki account is linked. Ask the user to link one in Settings > Anki", 404, "NOT_FOUND");
@@ -674,15 +678,7 @@ export function readAnkiNextCard(userId: string, input: { deckId?: unknown; tzOf
   return ankiCall(userId, () => ankiNextCard(userId, { deckId: input.deckId, tzOffset: input.tzOffset }));
 }
 
-export function answerAnki(userId: string, input: unknown) {
-  return ankiCall(userId, () => answerAnkiCard(userId, record(input, "Body")));
-}
-
-export function syncAnkiAgent(userId: string) {
-  return ankiCall(userId, () => syncAnki(userId));
-}
-
-// Never discards web reviews that haven't reached Anki: that is the user's call.
-export function redownloadAnkiAgent(userId: string) {
-  return ankiCall(userId, () => redownloadAnki(userId, { discardPending: false }));
+// The study shortcuts are an account preference, so no Anki link is needed.
+export function setAnkiReviewKeys(userId: string, input: unknown) {
+  return updateReviewKeys(userId, record(input, "Body"));
 }

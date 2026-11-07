@@ -2,9 +2,9 @@
 // push reviews with a normal sync, and the safety paths (conflict, a failed
 // sanity check, unlinking with reviews pending). No network.
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { DEFAULT_ANKI_REVIEW_KEYS } from "@halolesson/shared";
 import { db } from "../../src/db";
-import { handleMcp } from "../../src/agent/mcp";
 import { createAgentToken } from "../../src/agent/tokens";
 import { buildExport } from "../../src/dataExport";
 import {
@@ -24,6 +24,7 @@ import { setFetcher } from "../../src/anki/sync";
 import { makeUser } from "../helpers";
 import { fakeServer, type FakeServer } from "./fakeServer";
 import { buildCollection, DECK_ID } from "./fixture";
+import { callTool, toolNames } from "./mcp";
 
 const ENDPOINT = "http://anki.test/";
 
@@ -74,7 +75,7 @@ describe("linking", () => {
     expect(row.host_key_enc).not.toContain("hostkey-123");
     expect(JSON.stringify(ankiStatus(user.id))).not.toContain("hostkey-123");
     const backup = buildExport(user.id);
-    expect(backup.anki).toEqual({ endpoint: ENDPOINT, username: "tester", linkedAt: expect.any(String) });
+    expect(backup.anki).toEqual({ endpoint: ENDPOINT, username: "tester", linkedAt: expect.any(String), reviewKeys: DEFAULT_ANKI_REVIEW_KEYS });
     expect(JSON.stringify(backup)).not.toContain("hostkey-123");
   });
 });
@@ -176,38 +177,24 @@ describe("unlinking", () => {
 });
 
 describe("agent interface", () => {
-  async function callTool(secret: string, name: string, args: Record<string, unknown> = {}) {
-    const response = await handleMcp(
-      new Request("http://test/mcp", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `Bearer ${secret}` },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
-      }),
-    );
-    const { result } = (await response.json()) as { result: { isError?: boolean; content: Array<{ text: string }> } };
-    return { isError: result.isError ?? false, data: JSON.parse(result.content[0]!.text) as Record<string, any> };
-  }
-
   test("tools report no link without failing", async () => {
     const { secret } = createAgentToken(makeUser().id, "anki");
     expect((await callTool(secret, "hl_anki_status")).data).toMatchObject({ linked: false });
     expect(await callTool(secret, "hl_anki_decks")).toMatchObject({ isError: true, data: { code: "NOT_FOUND" } });
   });
 
-  test("an agent studies, syncs, and can't discard pending reviews", async () => {
+  test("an agent can look at decks and cards but can't grade, sync or download", async () => {
     const { user, server } = await linked();
     const { secret } = createAgentToken(user.id, "anki");
-    const decks = await callTool(secret, "hl_anki_decks");
-    expect(decks.isError).toBe(false);
+    const calls = server.calls.length;
+    expect((await callTool(secret, "hl_anki_decks")).isError).toBe(false);
     const next = (await callTool(secret, "hl_anki_next_card", { deckId: DECK_ID })).data;
-    const answered = await callTool(secret, "hl_anki_answer", { cardId: next.card.cardId, rating: 4, reps: next.card.reps });
-    expect(answered).toMatchObject({ isError: false, data: { pendingReviews: 1 } });
-    expect(await callTool(secret, "hl_anki_download")).toMatchObject({ isError: true, data: { code: "INVALID" } });
-
-    await callTool(secret, "hl_anki_sync");
-    await waitForJob(user.id);
+    expect(next.card.cardId).toBeGreaterThan(0);
     expect((await callTool(secret, "hl_anki_status")).data).toMatchObject({ status: "idle", pendingReviews: 0 });
-    expect(server.calls).toContain("finish");
-    expect(readFileSync(server.path).length).toBeGreaterThan(0);
+    expect(server.calls.length).toBe(calls);
+
+    const names = await toolNames(secret);
+    expect(names).toEqual(expect.arrayContaining(["hl_anki_status", "hl_anki_decks", "hl_anki_next_card", "hl_anki_set_review_key"]));
+    for (const name of ["hl_anki_answer", "hl_anki_sync", "hl_anki_download"]) expect(names).not.toContain(name);
   });
 });

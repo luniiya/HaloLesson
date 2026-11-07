@@ -1,4 +1,4 @@
-import { libraryStates, TRASH_RETENTION_DAYS, type Folder, type ItemKind, type Library } from "@halolesson/shared";
+import { libraryStates, TRASH_RETENTION_DAYS, type Folder, type ItemKind, type ItemState, type Library } from "@halolesson/shared";
 import { db } from "./db";
 import { listSubjects, nextPosition } from "./subjects";
 
@@ -51,6 +51,14 @@ export function getLibrary(userId: string): Library {
     .all(userId)
     .map(toFolder);
   return { folders, subjects: listSubjects(userId, true) };
+}
+
+// A subject's state as the user sees it: trashed or archived when it, or any
+// folder above it, is. Null when the user has no such subject. Exports and
+// share links use this so nothing in the trash ever leaves the account.
+export function subjectState(userId: string, subjectId: string): ItemState | null {
+  const library = getLibrary(userId);
+  return library.subjects.some((subject) => subject.id === subjectId) ? (libraryStates(library).get(subjectId) ?? null) : null;
 }
 
 function ownedFolder(userId: string, folderId: string): FolderRow {

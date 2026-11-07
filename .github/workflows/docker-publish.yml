@@ -1,0 +1,47 @@
+name: Publish Docker image
+
+# Builds and pushes the pre-built image that docker-compose.release.yml (as
+# downloaded by an end user, see README) pulls, so nobody has to build from
+# source themselves. After the very first run, make the GHCR package public
+# once in the repository's package settings.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Without QEMU registered, Buildx can only produce images for the
+      # runner's own architecture (linux/amd64), so a Raspberry Pi would fail
+      # with "no matching manifest for linux/arm64/v8". This lets the
+      # `platforms:` line below cross-build for it.
+      - uses: docker/setup-qemu-action@v3
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Runners start from a clean VM, so use GitHub's own cache backend to
+      # keep layers between workflow runs.
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64,linux/arm64
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/halolesson:latest
+            ghcr.io/${{ github.repository_owner }}/halolesson:${{ github.event.release.tag_name || 'dev' }}

@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
-import type { AnkiStatus } from "@halolesson/shared";
+import { bindAnkiReviewKey, DEFAULT_ANKI_REVIEW_KEYS, normaliseReviewKey, type AnkiReviewAction, type AnkiReviewKeys, type AnkiStatus } from "@halolesson/shared";
 import { api } from "./api";
 
 // One shared copy of the Anki link status, so the sidebar, Settings and the
@@ -76,9 +76,9 @@ export function formatBytes(bytes: number): string {
   return `${Math.round((bytes / (1024 * 1024)) * 10) / 10} MB`;
 }
 
-// ---------- review keys (per device, like the theme: keyboards differ) ----------
+// ---------- review keys (saved on the account, so every device uses them) ----------
 
-export type ReviewAction = "show" | "again" | "hard" | "good" | "easy";
+export type ReviewAction = AnkiReviewAction;
 export const REVIEW_ACTIONS: Array<{ action: ReviewAction; label: string }> = [
   { action: "show", label: "Show answer" },
   { action: "again", label: "Again" },
@@ -86,60 +86,30 @@ export const REVIEW_ACTIONS: Array<{ action: ReviewAction; label: string }> = [
   { action: "good", label: "Good" },
   { action: "easy", label: "Easy" },
 ];
-export type ReviewKeys = Record<ReviewAction, string>;
-// Anki's own defaults.
-export const DEFAULT_REVIEW_KEYS: ReviewKeys = { show: " ", again: "1", hard: "2", good: "3", easy: "4" };
-const KEYS_KEY = "halolesson:anki-keys";
-const keyListeners = new Set<() => void>();
 
-function storedKeys(): ReviewKeys {
+// They ride along with the Anki status, so there is one copy to keep fresh.
+export function useReviewKeys(): AnkiReviewKeys {
+  return useAnkiStatus()?.reviewKeys ?? DEFAULT_ANKI_REVIEW_KEYS;
+}
+
+// Shown at once, then the server's answer replaces it (or undoes it on failure).
+export async function saveReviewKey(action: ReviewAction, pressed: string) {
+  if (status) set({ ...status, reviewKeys: bindAnkiReviewKey(status.reviewKeys, action, pressed) });
+  await sendKeys({ action, key: normaliseReviewKey(pressed) });
+}
+
+export async function resetReviewKeys() {
+  if (status) set({ ...status, reviewKeys: { ...DEFAULT_ANKI_REVIEW_KEYS } });
+  await sendKeys({ reset: true });
+}
+
+async function sendKeys(body: Record<string, unknown>) {
   try {
-    const raw = JSON.parse(localStorage.getItem(KEYS_KEY) ?? "null") as Partial<ReviewKeys> | null;
-    if (raw && typeof raw === "object") {
-      const keys = { ...DEFAULT_REVIEW_KEYS };
-      for (const { action } of REVIEW_ACTIONS) if (typeof raw[action] === "string" && raw[action]) keys[action] = raw[action];
-      return keys;
-    }
-  } catch {}
-  return DEFAULT_REVIEW_KEYS;
+    set(await api<AnkiStatus>("/api/anki/keys", { method: "PUT", body: JSON.stringify(body) }));
+  } catch {
+    await refreshAnki();
+  }
 }
-
-let reviewKeys = storedKeys();
-
-// Gives the action this key; an action that had the key swaps to the old one.
-export function bindReviewKey(action: ReviewAction, pressed: string) {
-  const key = normaliseKey(pressed);
-  const next = { ...reviewKeys };
-  const holder = REVIEW_ACTIONS.find((entry) => next[entry.action] === key)?.action;
-  if (holder && holder !== action) next[holder] = next[action];
-  next[action] = key;
-  saveKeys(next);
-}
-
-export function resetReviewKeys() {
-  saveKeys(DEFAULT_REVIEW_KEYS);
-}
-
-function saveKeys(next: ReviewKeys) {
-  reviewKeys = next;
-  try {
-    localStorage.setItem(KEYS_KEY, JSON.stringify(next));
-  } catch {}
-  keyListeners.forEach((listener) => listener());
-}
-
-export function useReviewKeys(): ReviewKeys {
-  return useSyncExternalStore(
-    (listener) => {
-      keyListeners.add(listener);
-      return () => keyListeners.delete(listener);
-    },
-    () => reviewKeys,
-  );
-}
-
-// Letters match with or without Shift.
-export const normaliseKey = (key: string) => (key.length === 1 ? key.toLowerCase() : key);
 
 export function keyLabel(key: string): string {
   if (key === " ") return "Space";

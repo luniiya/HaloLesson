@@ -2,7 +2,7 @@ import { APP_VERSION, BLANK, DEFAULT_HEARTS, EXERCISE_TYPES, DEFAULT_SESSION_SIZ
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { AgentError, answerAnki, commit, readAnkiDecks, readAnkiNextCard, readAnkiStatus, redownloadAnkiAgent, syncAnkiAgent, readExport, readImportPreview, readLibrary, readInsight, readProgress, readStats, readSubject, report } from "./ops";
+import { AgentError, commit, readAnkiDecks, readAnkiNextCard, readAnkiStatus, readExport, readImportPreview, readLibrary, readInsight, readProgress, readStats, readSubject, report, setAnkiReviewKeys } from "./ops";
 import { agentFromRequest, RateLimitError, type AgentAuth } from "./tokens";
 
 const exerciseSchema = {
@@ -241,7 +241,7 @@ const tools = [
   },
   {
     name: "hl_export",
-    description: "Export as JSON, the same content as the user's downloadable .halolesson file. With subjectId: that one subject or tracker, content only, ready to share. Without: a backup of the whole account including progress, levels, notes and folders. Every item carries a stable id, so importing a newer version can update existing copies.",
+    description: "Export as JSON, the same content as the user's downloadable .halolesson file. With subjectId: that one subject or tracker, content only, ready to share. Without: a backup of the whole account including progress, levels, notes and folders. Every item carries a stable id, so importing a newer version can update existing copies. Anything in the trash (trashed subjects and folders, and everything inside a trashed folder) is never exported, and a trashed subject is not found.",
     inputSchema: { type: "object", properties: { subjectId: { type: "string" } } },
     run: (auth: AgentAuth, args: Record<string, unknown>) => readExport(auth.user.id, typeof args.subjectId === "string" ? args.subjectId : undefined),
   },
@@ -269,7 +269,7 @@ const tools = [
   },
   {
     name: "hl_anki_status",
-    description: "The user's linked Anki account (AnkiWeb or their own sync server): whether one is linked, sync status and error, when it last synced, and how many web reviews haven't reached Anki yet. Linking and unlinking happen in the web Settings only.",
+    description: "The user's linked Anki account (AnkiWeb or their own sync server): whether one is linked, sync status and error, when it last synced, and how many web reviews haven't reached Anki yet, plus reviewKeys (the study shortcuts). Linking, unlinking, answering cards and syncing happen in the web app only.",
     inputSchema: { type: "object", properties: {} },
     run: (auth: AgentAuth) => readAnkiStatus(auth.user.id),
   },
@@ -281,31 +281,22 @@ const tools = [
   },
   {
     name: "hl_anki_next_card",
-    description: "The next Anki card due in a deck (and its subdecks), in Anki's order: learning, reviews, new. Returns the question and answer as HTML documents, the card's reps, and the seconds until it would come back for again, hard, good and easy. card is null when the deck is done for today.",
+    description: "The next Anki card due in a deck (and its subdecks), in Anki's order: learning, reviews, new. Returns the question and answer as HTML documents, the card's reps, and the seconds until it would come back for again, hard, good and easy. card is null when the deck is done for today. This only looks at the card: agents can't grade cards or sync, the user does both in the web app's Flashcards page.",
     inputSchema: { type: "object", properties: { deckId: { type: "number" }, tzOffset: { type: "number", description: "Minutes to add to local time to get UTC (JavaScript getTimezoneOffset). Default 0" } }, required: ["deckId"] },
     run: (auth: AgentAuth, args: Record<string, unknown>) => readAnkiNextCard(auth.user.id, args),
   },
   {
-    name: "hl_anki_answer",
-    description: "Grade an Anki card the user just studied with you: rating 1 again, 2 hard, 3 good, 4 easy, plus the reps hl_anki_next_card returned. Scheduled exactly as Anki would (FSRS or SM-2, per the deck's preset). Only grade what the user actually answered. The review is saved here and reaches Anki on the next sync.",
+    name: "hl_anki_set_review_key",
+    description: "Change one of the user's flashcard study shortcuts, which follow their account on every device: action (show answer, again, hard, good or easy) and the key to give it, as a key name like \"g\", \"Enter\" or \"ArrowLeft\" (\" \" is the space bar). An action that already had that key swaps to the old one. Pass reset: true instead to restore Anki's defaults (space and 1-4). Returns the status with reviewKeys. Only do this when the user asks.",
     inputSchema: {
       type: "object",
-      properties: { cardId: { type: "number" }, rating: { type: "integer", enum: [1, 2, 3, 4] }, reps: { type: "integer" }, takenMs: { type: "integer", description: "Time the user spent on the card" }, tzOffset: { type: "number", description: "Minutes to add to local time to get UTC (JavaScript getTimezoneOffset). Default 0" } },
-      required: ["cardId", "rating", "reps"],
+      properties: {
+        action: { type: "string", enum: ["show", "again", "hard", "good", "easy"] },
+        key: { type: "string" },
+        reset: { type: "boolean", description: "Restore the default keys; action and key are then ignored" },
+      },
     },
-    run: (auth: AgentAuth, args: Record<string, unknown>) => answerAnki(auth.user.id, args),
-  },
-  {
-    name: "hl_anki_sync",
-    description: "Start an Anki sync: sends web reviews to Anki (a normal sync, like Anki desktop's) and loads changes from the user's other devices. Runs in the background; poll hl_anki_status until busy is false.",
-    inputSchema: { type: "object", properties: {} },
-    run: (auth: AgentAuth) => syncAnkiAgent(auth.user.id),
-  },
-  {
-    name: "hl_anki_download",
-    description: "Replace the downloaded Anki collection with Anki's copy (needed when hl_anki_status says conflict or needs_download). Refused while web reviews are waiting to reach Anki: only the user can choose to discard those, in the web app.",
-    inputSchema: { type: "object", properties: {} },
-    run: (auth: AgentAuth) => redownloadAnkiAgent(auth.user.id),
+    run: (auth: AgentAuth, args: Record<string, unknown>) => setAnkiReviewKeys(auth.user.id, args),
   },
   {
     name: "hl_report_problem",

@@ -36,7 +36,7 @@ import {
 } from "@halolesson/shared";
 import { db } from "./db";
 import { contentFields, contentJson } from "./exercises";
-import { getLibrary } from "./library";
+import { getLibrary, subjectState } from "./library";
 import { getSubject, nextPosition, recordLevel } from "./subjects";
 
 export const HEX_COLOR = /^#[0-9a-f]{6}$/i;
@@ -81,18 +81,30 @@ interface ProgressRow {
   last_practiced_at: string | null;
 }
 
+// What the Settings page shows before a backup: the numbers of the file
+// buildExport(userId) writes, so the trash (and everything in a trashed folder)
+// is not counted.
 export function getExportStats(userId: string): ExportStats {
-  return db
-    .query<ExportStats, [string]>(`
-      SELECT COUNT(DISTINCT subjects.id) AS subjectCount, COUNT(DISTINCT units.id) AS unitCount,
+  const states = libraryStates(getLibrary(userId));
+  const perSubject = db
+    .query<{ id: string; unitCount: number; skillCount: number; exerciseCount: number }, [string]>(`
+      SELECT subjects.id AS id, COUNT(DISTINCT units.id) AS unitCount,
         COUNT(DISTINCT skills.id) AS skillCount, COUNT(DISTINCT exercises.id) AS exerciseCount
       FROM subjects
       LEFT JOIN units ON units.subject_id = subjects.id
       LEFT JOIN skills ON skills.unit_id = units.id
       LEFT JOIN exercises ON exercises.skill_id = skills.id
       WHERE subjects.user_id = ?
+      GROUP BY subjects.id
     `)
-    .get(userId)!;
+    .all(userId)
+    .filter((row) => states.get(row.id) !== "trashed");
+  return {
+    subjectCount: perSubject.length,
+    unitCount: perSubject.reduce((sum, row) => sum + row.unitCount, 0),
+    skillCount: perSubject.reduce((sum, row) => sum + row.skillCount, 0),
+    exerciseCount: perSubject.reduce((sum, row) => sum + row.exerciseCount, 0),
+  };
 }
 
 // Ids in a file are the content's lineage: the id it had where it was first
@@ -193,9 +205,13 @@ function exportSubject(userId: string, row: SubjectRow, includeProgress: boolean
 
 // Full backup keeps practice progress and the library layout (folders, order,
 // icons, archive) but leaves out the trash; a single shared subject is content only.
+// The trash never leaves the account: a subject that is trashed, itself or
+// through a folder above it, can't be exported on its own either.
 export function buildExport(userId: string, subjectId?: string): ExportFile {
   const exportedAt = new Date().toISOString();
   if (subjectId) {
+    const state = subjectState(userId, subjectId);
+    if (state === null || state === "trashed") throw new Error("Subject not found");
     const rows = db.query<SubjectRow, [string, string]>("SELECT * FROM subjects WHERE user_id = ? AND id = ?").all(userId, subjectId);
     if (rows.length === 0) throw new Error("Subject not found");
     return { format: "halolesson", formatVersion: EXPORT_FORMAT_VERSION, kind: "share", exportedAt, subjects: rows.map((row) => exportSubject(userId, row, false, new FileIds())) };

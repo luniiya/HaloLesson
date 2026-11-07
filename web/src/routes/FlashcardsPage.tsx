@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { IconArrowLeft, IconCards, IconCircleCheck, IconRefresh } from "@tabler/icons-react";
-import type { AnkiDeck, AnkiStatus, AnkiStudyCard, AnkiStudyQueue } from "@halolesson/shared";
+import { normaliseReviewKey, type AnkiDeck, type AnkiStatus, type AnkiStudyCard, type AnkiStudyQueue } from "@halolesson/shared";
 import { api } from "$lib/api";
-import { formatInterval, keyLabel, normaliseKey, refreshAnki, setAnkiStatus, tzOffset, useAnkiStatus, useReviewKeys, type ReviewAction } from "$lib/anki";
+import { formatInterval, keyLabel, refreshAnki, setAnkiStatus, tzOffset, useAnkiStatus, useReviewKeys, type ReviewAction } from "$lib/anki";
 import { formatRelative } from "$lib/server";
 import Button from "../components/Button";
 
@@ -207,7 +207,7 @@ function Reviewer({ deckId, status }: { deckId: string; status: AnkiStatus }) {
     const onKey = (event: KeyboardEvent) => {
       if (!card || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.target instanceof HTMLElement && event.target.closest("input, textarea, select, [contenteditable]")) return;
-      const key = normaliseKey(event.key);
+      const key = normaliseReviewKey(event.key);
       if (!revealed) {
         if (key === keys.show) {
           event.preventDefault();

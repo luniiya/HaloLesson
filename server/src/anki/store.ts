@@ -4,6 +4,7 @@
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { join, resolve } from "node:path";
+import { ANKI_REVIEW_ACTIONS, DEFAULT_ANKI_REVIEW_KEYS, MAX_REVIEW_KEY_LENGTH, type AnkiReviewKeys } from "@halolesson/shared";
 import { db } from "../db";
 
 const dataDir = resolve(process.env.DATA_DIR ?? `${import.meta.dir}/../../../data`);
@@ -22,6 +23,14 @@ db.run(`
     synced_at TEXT,
     status TEXT NOT NULL DEFAULT 'idle',
     error TEXT
+  )
+`);
+
+// The study shortcuts belong to the user, not to a link, so unlinking keeps them.
+db.run(`
+  CREATE TABLE IF NOT EXISTS anki_review_keys (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    keys TEXT NOT NULL
   )
 `);
 
@@ -82,6 +91,27 @@ export function updateAccount(userId: string, fields: Partial<Omit<AccountRow, "
   const keys = Object.keys(fields) as Array<keyof typeof fields>;
   if (!keys.length) return;
   db.run(`UPDATE anki_accounts SET ${keys.map((key) => `${key} = ?`).join(", ")} WHERE user_id = ?`, [...keys.map((key) => fields[key] ?? null), userId]);
+}
+
+export function getReviewKeys(userId: string): AnkiReviewKeys {
+  const keys = { ...DEFAULT_ANKI_REVIEW_KEYS };
+  const row = db.query<{ keys: string }, [string]>("SELECT keys FROM anki_review_keys WHERE user_id = ?").get(userId);
+  if (!row) return keys;
+  try {
+    const stored = JSON.parse(row.keys) as Partial<Record<string, unknown>>;
+    for (const action of ANKI_REVIEW_ACTIONS) {
+      const key = stored[action];
+      if (typeof key === "string" && key && key.length <= MAX_REVIEW_KEY_LENGTH) keys[action] = key;
+    }
+  } catch {}
+  return keys;
+}
+
+export function saveReviewKeys(userId: string, keys: AnkiReviewKeys) {
+  db.run(
+    "INSERT INTO anki_review_keys (user_id, keys) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET keys = excluded.keys",
+    [userId, JSON.stringify(keys)],
+  );
 }
 
 export function hostKeyFor(row: AccountRow): string {

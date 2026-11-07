@@ -1,6 +1,7 @@
 import type { ShareLink, SharedSubject, Subject } from "@halolesson/shared";
 import { db } from "./db";
 import { buildExport, importSubjects } from "./dataExport";
+import { subjectState } from "./library";
 import { getSubject } from "./subjects";
 
 interface ShareRow {
@@ -47,7 +48,8 @@ function sharedRow(token: string): SharedRow {
       WHERE subject_shares.token = ?
     `)
     .get(token);
-  if (!row) throw new Error("Share link not found");
+  // A link doesn't outlive its subject going to the trash (also through a folder); restoring brings it back.
+  if (!row || subjectState(row.user_id, row.subject_id) === "trashed") throw new Error("Share link not found");
   return row;
 }
 

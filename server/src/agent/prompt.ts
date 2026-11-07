@@ -116,6 +116,7 @@ GET /api/agent/skills/:id/insight    -> { revision, skillId, tiersCleared, medal
 GET /api/agent/export[?subjectId=]   -> the export file as JSON: { format: "halolesson", formatVersion: 2, kind: "share" | "backup", exportedAt, folders?, subjects: [{ id, type, name, ..., units: [{ id, title, skills: [{ id, title, exercises: [{ id, ... }] }] }] }] }
                                         With subjectId: one subject or tracker, content only (what the user's Share > Download gives).
                                         Without: a backup of the whole account, with progress, levels, notes and folders.
+                                        The trash is never exported (trashed subjects and folders, and everything in a trashed folder); a trashed subject is 404.
 POST /api/agent/import/preview  { file } or { halolesson: "<base64 .halolesson file>" }
                                      -> { kind, items: [{ index, type, name, unitCount, skillCount, exerciseCount, folderPath, match: { id, name } | null }] }
                                         match is the user's existing copy of that item (ids are kept across copies).
@@ -135,18 +136,17 @@ GET /api/agent/stats[?subjectId=&days=7|30|90|365&tzOffset=]
 Anki (flashcards)
 -----------------
 The user can link their Anki account (AnkiWeb or their own sync server) in Settings > Anki and study its cards in the web app's Flashcards page.
-Linking and unlinking need the Anki password, so only the user does them in the web app.
-GET  /api/agent/anki                 -> { linked, username, endpoint, ankiWeb, status, error, syncedAt, downloadedAt, ready, busy, pendingReviews, collectionBytes }
+Agents can look at the cards but never grade them or sync: the user answers cards and syncs in the web app. Linking and unlinking need the Anki password, so only the user does them too.
+GET  /api/agent/anki                 -> { linked, username, endpoint, ankiWeb, status, error, syncedAt, downloadedAt, ready, busy, pendingReviews, collectionBytes, reviewKeys }
                                         status: idle | downloading | syncing | error | needs_download | conflict. pendingReviews: web reviews not yet in Anki.
+                                        reviewKeys: { show, again, hard, good, easy } = the user's study shortcuts (key names like "g", "Enter", " " for space).
 GET  /api/agent/anki/decks[?tzOffset=] -> [{ id, name ("Parent::Child"), depth, newCount, learnCount, reviewCount }] (due today, Anki's limits applied)
 GET  /api/agent/anki/decks/:id/next[?tzOffset=]
                                      -> { deckId, deckName, counts, skipped, card: { cardId, noteId, deckName, reps, kind, questionHtml, answerHtml, intervals: [again, hard, good, easy] seconds } | null }
-POST /api/agent/anki/answer { cardId, rating: 1 again | 2 hard | 3 good | 4 easy, reps (from next), takenMs?, tzOffset? } -> { leeched, suspended, pendingReviews }
-                                        Scheduled exactly as Anki does (FSRS or SM-2 per the deck's preset). Only grade answers the user actually gave.
-POST /api/agent/anki/sync            -> status. Sends pending reviews to Anki with a normal sync and loads changes from other devices, in the background:
-                                        poll GET /api/agent/anki until busy is false. A full upload is never done.
-POST /api/agent/anki/download        -> status. Reloads the collection from Anki after a conflict. Refused while reviews are pending; only the user can discard them.
-MCP tools: hl_anki_status, hl_anki_decks, hl_anki_next_card, hl_anki_answer, hl_anki_sync, hl_anki_download.
+                                        Only looks: it does not change the queue.
+PUT  /api/agent/anki/keys { action: show | again | hard | good | easy, key } | { reset: true } -> status
+                                        Changes a study shortcut on the user's account (an action that had the key swaps to the old one). Only when the user asks.
+MCP tools: hl_anki_status, hl_anki_decks, hl_anki_next_card, hl_anki_set_review_key.
 
 Writes
 ------

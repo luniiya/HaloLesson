@@ -18,3 +18,6 @@ Related: [[user-anki-server]], [[anki-sync-protocol]], [[statistics]]
 - web: FlashcardsPage, settings/AnkiSettings, an Anki section in StatsPage
 - tests: server/test/anki (28 pass)
 See [[anki-review-keys]].
+
+## Update *(as of 2026-11-07)*
+Agents are now read-only for Anki (no answer, sync or download): see [[anki-agents-read-only]]. Review keys follow the account: see [[anki-review-keys]].

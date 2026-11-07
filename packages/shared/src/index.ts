@@ -552,6 +552,7 @@ export interface ExportAnkiLink {
   endpoint: string;
   username: string;
   linkedAt: string;
+  reviewKeys?: AnkiReviewKeys;
 }
 
 // What to do with one subject of a file: add it as a new copy, update the
@@ -709,6 +710,30 @@ export const ANKIWEB_SYNC_URL = "https://sync.ankiweb.net/";
 
 export type AnkiSyncStatus = "idle" | "downloading" | "syncing" | "error" | "needs_download" | "conflict";
 
+// The keyboard shortcuts for studying flashcards. They belong to the account,
+// so every device uses the same ones.
+export const ANKI_REVIEW_ACTIONS = ["show", "again", "hard", "good", "easy"] as const;
+export type AnkiReviewAction = (typeof ANKI_REVIEW_ACTIONS)[number];
+export type AnkiReviewKeys = Record<AnkiReviewAction, string>;
+// Anki's own defaults.
+export const DEFAULT_ANKI_REVIEW_KEYS: AnkiReviewKeys = { show: " ", again: "1", hard: "2", good: "3", easy: "4" };
+export const MAX_REVIEW_KEY_LENGTH = 20;
+// Modifiers and Tab only change focus or combine with other keys; Escape cancels a rebind.
+export const UNBINDABLE_REVIEW_KEYS: readonly string[] = ["Shift", "Control", "Alt", "Meta", "Tab", "Escape"];
+
+// Letters match with or without Shift.
+export const normaliseReviewKey = (key: string) => (key.length === 1 ? key.toLowerCase() : key);
+
+// Gives the action this key; an action that had the key swaps to the old one.
+export function bindAnkiReviewKey(keys: AnkiReviewKeys, action: AnkiReviewAction, pressed: string): AnkiReviewKeys {
+  const key = normaliseReviewKey(pressed);
+  const next = { ...keys };
+  const holder = ANKI_REVIEW_ACTIONS.find((other) => next[other] === key);
+  if (holder && holder !== action) next[holder] = next[action];
+  next[action] = key;
+  return next;
+}
+
 export interface AnkiStatus {
   linked: boolean;
   username: string | null;
@@ -726,6 +751,8 @@ export interface AnkiStatus {
   // Web reviews not yet sent to Anki.
   pendingReviews: number;
   collectionBytes: number;
+  // The account's study shortcuts; the defaults until changed, linked or not.
+  reviewKeys: AnkiReviewKeys;
 }
 
 export interface AnkiDeck {

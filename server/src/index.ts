@@ -20,9 +20,9 @@ import {
   userCount,
   userFromRequest,
 } from "./auth";
-import { ankiDecks, ankiNextCard, ankiStatus, answerAnkiCard, linkAnki, redownloadAnki, sweepOrphans, syncAnki, unlinkAnki } from "./anki";
+import { ankiDecks, ankiNextCard, ankiStatus, answerAnkiCard, linkAnki, redownloadAnki, sweepOrphans, syncAnki, unlinkAnki, updateReviewKeys } from "./anki";
 import { handleMcp } from "./agent/mcp";
-import { AgentError, answerAnki, commit, readAnkiDecks, readAnkiNextCard, readAnkiStatus, redownloadAnkiAgent, syncAnkiAgent, readExport, readImportPreview, readLibrary, readInsight, readProgress, readStats, readSubject, report } from "./agent/ops";
+import { AgentError, commit, readAnkiDecks, readAnkiNextCard, readAnkiStatus, readExport, readImportPreview, readLibrary, readInsight, readProgress, readStats, readSubject, report, setAnkiReviewKeys } from "./agent/ops";
 import { buildAgentPrompt, buildAgentSpec } from "./agent/prompt";
 import { agentFromRequest, createAgentToken, listAgentTokens, RateLimitError, revokeAgentToken, type AgentAuth } from "./agent/tokens";
 import { buildExport, checkImportOptions, getExportStats, importSubjects, parseImport, previewImport } from "./dataExport";
@@ -443,14 +443,8 @@ const server = Bun.serve({
     "/api/agent/anki/decks": (req) => agentRoute(req, (auth) => readAnkiDecks(auth.user.id, { tzOffset: new URL(req.url).searchParams.get("tzOffset") })),
     "/api/agent/anki/decks/:id/next": (req) => agentRoute(req, (auth) =>
       readAnkiNextCard(auth.user.id, { deckId: req.params.id, tzOffset: new URL(req.url).searchParams.get("tzOffset") })),
-    "/api/agent/anki/answer": {
-      POST: (req) => agentRoute(req, async (auth) => answerAnki(auth.user.id, await req.json())),
-    },
-    "/api/agent/anki/sync": {
-      POST: (req) => agentRoute(req, (auth) => syncAnkiAgent(auth.user.id)),
-    },
-    "/api/agent/anki/download": {
-      POST: (req) => agentRoute(req, (auth) => redownloadAnkiAgent(auth.user.id)),
+    "/api/agent/anki/keys": {
+      PUT: (req) => agentRoute(req, async (auth) => setAnkiReviewKeys(auth.user.id, await req.json())),
     },
     "/api/agent/reports": {
       POST: (req) => agentRoute(req, async (auth) => report(auth.user.id, auth.tokenId, await req.json()), 201),
@@ -665,6 +659,9 @@ const server = Bun.serve({
     "/api/anki": {
       GET: (req) => userRoute(req, (user) => ankiStatus(user.id)),
       DELETE: (req) => userRoute(req, (user) => unlinkAnki(user.id, { discardPending: new URL(req.url).searchParams.get("discardPending") === "1" })),
+    },
+    "/api/anki/keys": {
+      PUT: (req) => userRoute(req, async (user) => updateReviewKeys(user.id, await body(req))),
     },
     "/api/anki/link": {
       POST: (req) => userRoute(req, async (user) => linkAnki(user.id, await body(req))),

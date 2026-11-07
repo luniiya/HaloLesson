@@ -3,3 +3,10 @@ data/
 web/dist/
 *.log
 .DS_Store
+
+# docker compose's data folder (the repo's own docker-compose.yml bind-mounts it)
+docker-data/
+
+# env
+.env
+.env.local

@@ -1,13 +1,27 @@
 // The Anki link, shared by the web routes (/api/anki/*) and the agent API, so
 // both always behave the same. See sync.ts for what touches the sync server.
-import { ANKIWEB_SYNC_URL, type AnkiDeck, type AnkiStatus, type AnkiStudyQueue, type Stats, type StatsAnki, type StatsCombined } from "@halolesson/shared";
+import {
+  ANKI_REVIEW_ACTIONS,
+  ANKIWEB_SYNC_URL,
+  bindAnkiReviewKey,
+  DEFAULT_ANKI_REVIEW_KEYS,
+  MAX_REVIEW_KEY_LENGTH,
+  UNBINDABLE_REVIEW_KEYS,
+  type AnkiDeck,
+  type AnkiReviewAction,
+  type AnkiStatus,
+  type AnkiStudyQueue,
+  type Stats,
+  type StatsAnki,
+  type StatsCombined,
+} from "@halolesson/shared";
 import { existsSync } from "node:fs";
 import { Collection } from "./collection";
 import { normaliseEndpoint, SyncClient } from "./protocol";
 import { cardDocument } from "./render";
 import { answer, deckCounts, studyQueue } from "./review";
 import { ankiStats, combineStats } from "./stats";
-import { deleteAccount, getAccount, mirrorPath, saveAccount, sweepOrphans, type AccountRow } from "./store";
+import { deleteAccount, getAccount, getReviewKeys, mirrorPath, saveAccount, saveReviewKeys, sweepOrphans, type AccountRow } from "./store";
 import { getFetcher, isBusy, mirrorBytes, pendingReviews, startDownload, startSync, waitForJob } from "./sync";
 
 export { sweepOrphans, waitForJob };
@@ -30,7 +44,7 @@ function statusOf(row: AccountRow | null, userId: string): AnkiStatus {
   if (!row) {
     return {
       linked: false, username: null, endpoint: null, ankiWeb: false, status: null, error: null, linkedAt: null, syncedAt: null,
-      downloadedAt: null, ready: false, busy: false, pendingReviews: 0, collectionBytes: 0,
+      downloadedAt: null, ready: false, busy: false, pendingReviews: 0, collectionBytes: 0, reviewKeys: getReviewKeys(userId),
     };
   }
   const ready = existsSync(mirrorPath(userId));
@@ -48,6 +62,7 @@ function statusOf(row: AccountRow | null, userId: string): AnkiStatus {
     busy: isBusy(userId),
     pendingReviews: ready ? pendingReviews(userId) : 0,
     collectionBytes: mirrorBytes(userId),
+    reviewKeys: getReviewKeys(userId),
   };
 }
 
@@ -117,6 +132,24 @@ export async function redownloadAnki(userId: string, input: { discardPending?: u
   const job = startDownload(userId, input.discardPending === true);
   if (input.wait === true) await job.catch(() => {});
   else background(job);
+  return ankiStatus(userId);
+}
+
+// Changes the account's study shortcuts: { action, key } rebinds one (the action
+// that held the key swaps to the old one), { reset: true } restores Anki's.
+export function updateReviewKeys(userId: string, input: { action?: unknown; key?: unknown; reset?: unknown }): AnkiStatus {
+  if (input.reset === true) {
+    saveReviewKeys(userId, { ...DEFAULT_ANKI_REVIEW_KEYS });
+    return ankiStatus(userId);
+  }
+  const action = ANKI_REVIEW_ACTIONS.find((name) => name === input.action);
+  if (!action) throw new Error(`action must be one of ${ANKI_REVIEW_ACTIONS.join(", ")}`);
+  const key = input.key;
+  if (typeof key !== "string" || !key || key.length > MAX_REVIEW_KEY_LENGTH) {
+    throw new Error('key must be a key name like "g", "Enter" or "ArrowLeft" (" " is the space bar)');
+  }
+  if (UNBINDABLE_REVIEW_KEYS.includes(key)) throw new Error(`${key} can't be used as a review key`);
+  saveReviewKeys(userId, bindAnkiReviewKey(getReviewKeys(userId), action as AnkiReviewAction, key));
   return ankiStatus(userId);
 }
 
@@ -229,5 +262,5 @@ export function withAnkiStats(userId: string, stats: Stats, haloDays: Set<string
 // Kept for the data export: the link itself, never the key.
 export function ankiLinkForExport(userId: string) {
   const row = getAccount(userId);
-  return row ? { endpoint: row.endpoint, username: row.username, linkedAt: row.linked_at } : null;
+  return row ? { endpoint: row.endpoint, username: row.username, linkedAt: row.linked_at, reviewKeys: getReviewKeys(userId) } : null;
 }

@@ -1,0 +1,20 @@
+node_modules/
+web/dist/
+.git/
+.github/
+CLAUDE.md
+AGENTS.md
+TODO.md
+README.md
+memory/
+
+# Local data, gitignored already but not dockerignored: a dev run writes its
+# database here, and none of it may end up in an image (or bloat the build
+# context sent to the daemon on every build).
+data/
+docker-data/
+.env
+*.log
+
+# Tests never run in the image.
+server/test/
