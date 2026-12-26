@@ -3,13 +3,14 @@ import { libraryStates, type Library } from "@halolesson/shared";
 import { entriesIn, type Entry } from "$lib/library";
 
 // Stage coordinates are percent of the (square) stage. Ring nodes sit on
-// --orbit-r (40%); an open folder fans its contents out away from the center.
+// --orbit-r (at least 40%); an open folder fans its contents out away from the center.
 const RING_R = 40;
 const RING_NODE_R = 10;
 const CHILD_NODE_R = 8;
 const FAN_STEP = 36;
 const FAN_MAX = 240;
-const FAN_GAP = 19;
+const GAP = 3;
+const FAN_GAP = 2 * CHILD_NODE_R + GAP;
 
 export interface Placed {
   entry: Entry | null; // null: the "empty folder" marker
@@ -24,6 +25,32 @@ export interface Placed {
 }
 
 const rad = (deg: number) => (deg * Math.PI) / 180;
+
+// Keep each fan's preferred arc where possible. If another branch occupies
+// a slot, slide it outward along the parent's heading. Project each obstacle
+// onto that line to skip blocked intervals without moving earlier circles.
+function clearSlot(node: Placed, parent: Placed, placed: Placed[]) {
+  const dx = Math.cos(rad(parent.angle));
+  const dy = Math.sin(rad(parent.angle));
+  const blocked: { start: number; end: number }[] = [];
+  function avoid(x: number, y: number, radius: number) {
+    const across = (x - node.x) * dy - (y - node.y) * dx;
+    const clearance = radius + nodeRadius(node) + GAP;
+    if (Math.abs(across) >= clearance) return;
+    const along = (x - node.x) * dx + (y - node.y) * dy;
+    const half = Math.sqrt(clearance ** 2 - across ** 2);
+    if (along + half > 0) blocked.push({ start: along - half, end: along + half });
+  }
+  avoid(50, 50, 25);
+  for (const other of placed) avoid(other.x, other.y, nodeRadius(other));
+  let offset = 0;
+  for (const { start, end } of blocked.sort((a, b) => a.start - b.start)) {
+    if (start >= offset - 1e-8) break;
+    offset = Math.max(offset, end);
+  }
+  node.x += offset * dx;
+  node.y += offset * dy;
+}
 
 // Children spread on an arc centered on the folder's outward direction. Past
 // FAN_MAX degrees the arc gets longer instead of the circles overlapping.
@@ -50,9 +77,11 @@ export const activeEntries = (library: Library, folderId: string | null) => {
 // in the order the folders were opened.
 export function layoutOrbit(library: Library, open: string[]): { placed: Placed[]; opened: string[] } {
   const ring = activeEntries(library, null);
+  // Adjacent ring centers must be at least one diameter plus the gap apart.
+  const radius = ring.length < 2 ? RING_R : Math.max(RING_R, (2 * RING_NODE_R + GAP) / (2 * Math.sin(Math.PI / ring.length)));
   const placed: Placed[] = ring.map((entry, index) => {
     const angle = -90 + (index * 360) / ring.length;
-    return { entry, parentId: null, angle, depth: 0, x: 50 + Math.cos(rad(angle)) * RING_R, y: 50 + Math.sin(rad(angle)) * RING_R };
+    return { entry, parentId: null, angle, depth: 0, x: 50 + Math.cos(rad(angle)) * radius, y: 50 + Math.sin(rad(angle)) * radius };
   });
   const showing = new Set<string>();
   const fanOut = (level: Placed[]) => {
@@ -60,7 +89,10 @@ export function layoutOrbit(library: Library, open: string[]): { placed: Placed[
       if (node.entry?.kind !== "folder" || !open.includes(node.entry.item.id) || showing.has(node.entry.item.id)) continue;
       showing.add(node.entry.item.id);
       const children = fan(node, node.entry.item.id, activeEntries(library, node.entry.item.id));
-      placed.push(...children);
+      for (const child of children) {
+        clearSlot(child, node, placed);
+        placed.push(child);
+      }
       fanOut(children);
     }
   };
@@ -149,6 +181,7 @@ export function OrbitStage({ placed, opened, onOpenChange, center, decorations, 
     measure();
     const observer = new ResizeObserver(measure);
     if (outerRef.current) observer.observe(outerRef.current);
+    if (stageRef.current) observer.observe(stageRef.current);
     return () => observer.disconnect();
   }, []);
 
@@ -160,15 +193,17 @@ export function OrbitStage({ placed, opened, onOpenChange, center, decorations, 
   });
 
   // Fit the bounding box of every circle into the room around the stage.
-  const radius = (node: Placed) => (node.depth ? CHILD_NODE_R : RING_NODE_R);
+
   const box = placed.reduce(
-    (all, node) => ({ left: Math.min(all.left, node.x - radius(node)), right: Math.max(all.right, node.x + radius(node)), top: Math.min(all.top, node.y - radius(node)), bottom: Math.max(all.bottom, node.y + radius(node)) }),
+    (all, node) => ({ left: Math.min(all.left, node.x - nodeRadius(node)), right: Math.max(all.right, node.x + nodeRadius(node)), top: Math.min(all.top, node.y - nodeRadius(node)), bottom: Math.max(all.bottom, node.y + nodeRadius(node)) }),
     { left: 0, right: 100, top: 0, bottom: 100 },
   );
-  const scale = Math.max(0.55, Math.min(1, (size.room - 4) / (box.right - box.left), 125 / (box.bottom - box.top)));
+  const scale = Math.min(1, (size.room - 6) / (box.right - box.left), 125 / (box.bottom - box.top));
   const shiftX = -((box.left + box.right) / 2 - 50) * scale;
   const shiftY = -((box.top + box.bottom) / 2 - 50) * scale;
-  const world = { transform: `translate(${shiftX}%, ${shiftY}%) scale(${scale})` } as CSSProperties;
+  const first = placed[0];
+  const ringRadius = first ? Math.hypot(first.x - 50, first.y - 50) : RING_R;
+  const world = { "--orbit-r": `${ringRadius}%`, transform: `translate(${shiftX}%, ${shiftY}%) scale(${scale})` } as CSSProperties;
   // Branches taller than the stage push the page apart instead of covering it.
   const spill = Math.max(0, ((box.bottom - box.top) * scale) / 2 - 50) / 100 * size.stage;
 

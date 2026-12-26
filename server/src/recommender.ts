@@ -68,23 +68,40 @@ export function struggleScore(history: ExerciseHistory | undefined, typicalMs: n
   return 0.45 * failChance + 0.3 * hardness + 0.15 * slow + (history.lastWrong ? 0.5 : 0);
 }
 
-// The session's exercises: the hardest `size` of the tier's pool, in a
-// shuffled order so the hardest don't all come first.
+// Select the hardest scenes that fit, then shuffle them as intact units.
 export function pickExercises(userId: string, skillId: string, tier: number, size: number, random = Math.random): string[] {
-  const pool = db.query<{ id: string }, [string, number]>("SELECT id FROM exercises WHERE skill_id = ? AND tier = ? ORDER BY position, created_at").all(skillId, tier);
+  const pool = db.query<{ id: string; group_key: string | null }, [string, number]>("SELECT id, group_key FROM exercises WHERE skill_id = ? AND tier = ? ORDER BY position, created_at").all(skillId, tier);
   const { histories, typicalMs } = skillHistory(userId, skillId);
   const now = Date.now();
-  // A little noise so equal scores (like unseen exercises) rotate.
-  const chosen = pool
-    .map((exercise) => ({ id: exercise.id, score: struggleScore(histories.get(exercise.id), typicalMs, now) + random() * 0.08 }))
-    .sort((a, b) => b.score - a.score)
-    .slice(0, size)
-    .map((exercise) => exercise.id);
+  const groups = new Map<string, string[]>();
+  const units: string[][] = [];
+  for (const { id, group_key } of pool) {
+    const group = group_key && groups.get(group_key);
+    if (group) group.push(id);
+    else {
+      const unit = [id];
+      units.push(unit);
+      if (group_key) groups.set(group_key, unit);
+    }
+  }
+  // Score once per scene, in first-appearance order, before shuffling.
+  const ranked = units.map(ids => ({
+    ids,
+    score: Math.max(...ids.map(id => struggleScore(histories.get(id), typicalMs, now))) + random() * 0.08,
+  })).sort((a, b) => b.score - a.score);
+  const chosen: string[][] = [];
+  let remaining = size;
+  for (const { ids } of ranked) {
+    if (remaining <= 0) break;
+    if (ids.length > remaining && chosen.length) continue;
+    chosen.push(ids);
+    remaining -= ids.length;
+  }
   for (let index = chosen.length - 1; index > 0; index -= 1) {
     const other = Math.floor(random() * (index + 1));
     [chosen[index], chosen[other]] = [chosen[other]!, chosen[index]!];
   }
-  return chosen;
+  return chosen.flat();
 }
 
 const parseConcepts = (json: string): string[] => {

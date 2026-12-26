@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { IconX } from "@tabler/icons-react";
-import { libraryStates, type ImportChoice, type ImportPreview, type ImportResult, type Library } from "@halolesson/shared";
+import { libraryStates, type ImportChoice, type ImportPreview, type ImportPreviewItem, type ImportResult, type Library } from "@halolesson/shared";
 import { api } from "$lib/api";
 import { libraryApi } from "$lib/library";
 import { iconFor } from "$lib/subjectIcons";
@@ -9,6 +9,20 @@ import { subjectColors } from "./SubjectNode";
 
 function plural(count: number, word: string) {
   return `${count} ${word}${count === 1 ? "" : "s"}`;
+}
+
+function RemovalWarning({ units, skills, exercises }: NonNullable<ImportPreviewItem["match"]>["removes"]) {
+  const counts = [
+    units && plural(units, "region"),
+    skills && plural(skills, "skill"),
+    exercises && plural(exercises, "exercise"),
+  ].filter((count): count is string => !!count);
+  if (!counts.length) return null;
+  return (
+    <p role="status" className="mt-2 text-sm font-bold leading-5 text-cardinal">
+      Removes {new Intl.ListFormat("en").format(counts)} the file doesn't have, with your progress on {units + skills + exercises === 1 ? "it" : "them"}.
+    </p>
+  );
 }
 
 // Every active folder as a breadcrumb label, parents before children.
@@ -109,6 +123,7 @@ export default function ImportDialog({ file, preview, onImported, onClose }: {
                     </div>
                   </div>
                 )}
+                {choice === "update" && item.match && <RemovalWarning {...item.match.removes} />}
               </li>
             );
           })}

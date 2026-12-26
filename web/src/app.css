@@ -59,6 +59,8 @@
     box-sizing: border-box;
   }
 
+  html { background: var(--color-surface); }
+
   body {
     margin: 0;
     min-width: 320px;
@@ -155,7 +157,7 @@
   /* Square so the orbit is a true circle; nodes and the dashed ring share --orbit-r. */
   .subject-orbit-stage {
     @apply relative mx-auto w-full max-w-2xl;
-    --orbit-r: 40%;
+    container-type: inline-size;
     aspect-ratio: 1;
   }
 
@@ -293,11 +295,6 @@
     transition-duration: 60ms;
   }
 
-  .subject-node {
-    --level-w: 6.25rem;
-    --level-h: 5.5rem;
-    --ring-size: 8.25rem;
-  }
 
   /* White fill hides the dashed orbit behind the ring. */
   .subject-node .level-ring {
@@ -441,12 +438,26 @@
     animation: orbit-fade-out 260ms ease-in both;
   }
 
-  .orbit-child .subject-node {
-    --level-w: 4.75rem;
-    --level-h: 4.25rem;
-    --ring-size: 6.5rem;
-    --ring-width: 5px;
-    --ledge: 6px;
+  /* Match OrbitView's radii in stage coordinates, including before fit. */
+  .orbit-world .subject-node {
+    --ring-size: min(8.25rem, 20cqw);
+    --level-w: calc(var(--ring-size) * 0.75);
+    --level-h: calc(var(--ring-size) * 0.66);
+    --ring-width: calc(var(--ring-size) * 0.046);
+    --ledge: calc(var(--ring-size) * 0.06);
+  }
+
+  .orbit-world .orbit-child .subject-node {
+    --ring-size: min(6.5rem, 16cqw);
+  }
+
+  .orbit-world .orbit-empty {
+    width: 16cqw;
+    padding: 1cqw;
+    font-size: min(0.75rem, 2.8cqw);
+    line-height: 1.1;
+    white-space: normal;
+    text-align: center;
   }
 
   .orbit-open .level-ring {
@@ -501,7 +512,6 @@
 
   @media (max-width: 639px) {
     .subject-orbit-center { width: 9rem; }
-    .subject-node { --level-w: 4.75rem; --level-h: 4.25rem; --ring-size: 6.5rem; --ring-width: 5px; --ledge: 6px; }
     .subject-node-label { font-size: 0.875rem; }
     .subject-node-meta { font-size: 0.625rem; }
   }

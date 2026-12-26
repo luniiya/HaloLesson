@@ -202,6 +202,7 @@ interface SkillRow {
   last_practiced_at: string | null;
   session_size: number;
   hearts: number;
+  has_author_notes: number;
   cheatsheet: string;
   cheatsheet_uses: number | null;
   tier_counts: string;
@@ -229,7 +230,7 @@ export function getSubject(userId: string, subjectId: string): SubjectDetail {
     createdAt: unit.created_at,
     skills: db
       .query<SkillRow, [string, string]>(
-        `SELECT skills.*, COALESCE(skill_progress.tiers_cleared, 0) AS tiers_cleared, skill_progress.expert_cleared_at,
+        `SELECT skills.*, skills.author_notes_json <> '{}' AS has_author_notes, COALESCE(skill_progress.tiers_cleared, 0) AS tiers_cleared, skill_progress.expert_cleared_at,
          COALESCE(skill_progress.mastery, 0) AS mastery, skill_progress.last_practiced_at,
          (SELECT json_group_array(tier) FROM exercises WHERE exercises.skill_id = skills.id) AS tier_counts
          FROM skills LEFT JOIN skill_progress ON skill_progress.skill_id = skills.id AND skill_progress.user_id = ?
@@ -249,6 +250,7 @@ export function getSubject(userId: string, subjectId: string): SubjectDetail {
         lastPracticedAt: skill.last_practiced_at,
         sessionSize: skill.session_size,
         hearts: skill.hearts,
+        hasAuthorNotes: !!skill.has_author_notes,
         cheatsheet: skill.cheatsheet,
         cheatsheetUses: skill.cheatsheet_uses,
         tierCounts: tierCounts(skill.tier_counts),

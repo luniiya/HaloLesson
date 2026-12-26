@@ -21,3 +21,5 @@ type: decision
 - A skill reaches a distinctive **gold level** when the user has perfected everything, matching the gold Duolingo reference screenshot. Gold mastery is a core visual target.
 
 Related: [[halolesson-branding]], [[halolesson-vision]], [[halolesson-next-steps]]
+
+*(as of 2026-12-26)* OrbitView uses stage-relative radii and outward collision avoidance. Playwright measured more than 8 px between rings for three open folders of six at 375×844 and 390×844. Regression tests live in web/test/orbit.test.ts.

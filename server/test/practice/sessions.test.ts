@@ -4,7 +4,7 @@ import { commit, readInsight, readProgress, readSubject } from "../../src/agent/
 import { buildExport, importSubjects, parseImport } from "../../src/dataExport";
 import { db } from "../../src/db";
 import { gradeOf, recall, review } from "../../src/memory";
-import { answerSession, quitSession, startSession } from "../../src/practice";
+import { answerSession, getSession, openCheatsheet, quitSession, startSession } from "../../src/practice";
 import { pickExercises, skillInsight } from "../../src/recommender";
 import { getSubject } from "../../src/subjects";
 import { makeUser } from "../helpers";
@@ -153,4 +153,27 @@ describe("agent and files", () => {
     expect(copied).toMatchObject({ sessionSize: 7, hearts: 2 });
     expect(copied.exercises[0]).toMatchObject({ tier: "expert", concepts: ["x"] });
   });
+});
+
+test("deleting the current exercise advances the cheatsheet and answer together", () => {
+  const { user, skillId } = skill([mc("a"), mc("b"), mc("c")], { cheatsheet: "Tip", cheatsheetUses: 2 });
+  const session = startSession(user.id, skillId);
+  openCheatsheet(user.id, session.id);
+  db.run("DELETE FROM exercises WHERE id = ?", [session.queue[0]!.id]);
+  expect(openCheatsheet(user.id, session.id).cheatsheetLeft).toBe(0);
+  expect(getSession(user.id, session.id)).toMatchObject({ total: 2, queue: session.queue.slice(1) });
+  const result = answerSession(user.id, session.id, session.queue[1]!.id, 1);
+  expect(result.session).toMatchObject({ total: 2, done: 1, status: "active" });
+  db.run("DELETE FROM exercises WHERE skill_id = ?", [skillId]);
+  expect(getSession(user.id, session.id)).toMatchObject({ total: 1, done: 1, status: "quit", queue: [] });
+  expect(tiersCleared(user.id, skillId)).toBe(0);
+});
+
+test("answering an emptied session quits without recording a clear", () => {
+  const { user, skillId } = skill([mc("only")]);
+  const session = startSession(user.id, skillId);
+  db.run("DELETE FROM exercises WHERE skill_id = ?", [skillId]);
+  expect(() => answerSession(user.id, session.id, session.queue[0]!.id, 1)).toThrow("over");
+  expect(getSession(user.id, session.id).status).toBe("quit");
+  expect(tiersCleared(user.id, skillId)).toBe(0);
 });

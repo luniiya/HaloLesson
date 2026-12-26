@@ -70,7 +70,7 @@ export function practiceFields(type: ExerciseType, contentJsonText: string, seed
   }
 }
 
-const normalize = (value: string) => value.trim().toLocaleLowerCase().replace(/\s+/g, " ");
+export const normalize = (value: string) => value.trim().toLocaleLowerCase().replace(/\s+/g, " ");
 const same = (a: unknown, b: string) => typeof a === "string" && normalize(a) === normalize(b);
 const answerList = (answer: unknown, length: number) => (Array.isArray(answer) && answer.length === length ? answer : null);
 

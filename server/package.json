@@ -12,6 +12,7 @@
     "test:account": "bun test test/account",
     "test:admin": "bun test test/admin",
     "test:data": "bun test test/data",
+    "test:authoring": "bun test test/authoring",
     "test:agent": "bun test test/agent",
     "test:practice": "bun test test/practice",
     "test:subjects": "bun test test/subjects",

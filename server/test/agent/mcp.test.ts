@@ -1,20 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { handleMcp } from "../../src/agent/mcp";
+import { callTool, rpc } from "./mcpClient";
 import { readLibrary } from "../../src/agent/ops";
 import { createAgentToken } from "../../src/agent/tokens";
 import { makeUser } from "../helpers";
-
-function rpc(secret: string | null, method: string, params: Record<string, unknown> = {}) {
-  const headers: Record<string, string> = { "Content-Type": "application/json", Accept: "application/json, text/event-stream" };
-  if (secret) headers.Authorization = `Bearer ${secret}`;
-  return handleMcp(new Request("http://test/mcp", { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) }));
-}
-
-async function callTool(secret: string, name: string, args: Record<string, unknown> = {}) {
-  const response = await rpc(secret, "tools/call", { name, arguments: args });
-  const { result } = (await response.json()) as { result: { isError?: boolean; content: Array<{ text: string }> } };
-  return { isError: result.isError ?? false, data: JSON.parse(result.content[0]!.text) as Record<string, any> };
-}
 
 describe("MCP endpoint", () => {
   test("rejects requests without a valid token", async () => {
@@ -27,7 +15,7 @@ describe("MCP endpoint", () => {
     const init = await rpc(secret, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
     expect(((await init.json()) as any).result.serverInfo.name).toBe("halolesson");
     const list = (await (await rpc(secret, "tools/list")).json()) as { result: { tools: Array<{ name: string }> } };
-    expect(list.result.tools.map((tool) => tool.name)).toContain("hl_put_skill");
+    expect(list.result.tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(["hl_put_skill", "hl_get_skill", "hl_find_exercises", "hl_patch_exercises", "hl_add_exercises", "hl_delete_exercises", "hl_lint", "hl_create_upload_link", "hl_create_download_link"]));
   });
 
   test("tools build a subject end to end", async () => {

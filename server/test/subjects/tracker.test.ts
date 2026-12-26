@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { AgentError, commit, readLibrary, readSubject } from "../../src/agent/ops";
+import { AgentError } from "../../src/errors";
+import { commit, readLibrary, readSubject } from "../../src/agent/ops";
 import { buildExport, importSubjects, parseImport } from "../../src/dataExport";
 import { db } from "../../src/db";
 import { createSubject, getSubject, updateSubject } from "../../src/subjects";

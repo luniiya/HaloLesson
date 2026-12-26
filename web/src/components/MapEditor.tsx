@@ -3,6 +3,8 @@ import { IconLink, IconPlus, IconTrash, IconX } from "@tabler/icons-react";
 import { cheatsheetUsesFor, MAX_HEARTS, MAX_SESSION_SIZE, START_NODE, TIER_LABELS, TIERS, type Skill, type SubjectDetail } from "@halolesson/shared";
 import { api } from "$lib/api";
 import Button from "./Button";
+import AuthorNotesField from "./AuthorNotesField";
+import QualityCheck from "./QualityCheck";
 import CheatsheetField from "./CheatsheetField";
 import { regionColors } from "./SkillMap";
 
@@ -81,7 +83,7 @@ export default function MapEditor({ detail, selected, flagSelected, linkMode, on
       ) : flagSelected ? (
         <FlagEditor detail={detail} linkMode={linkMode} onLinkMode={onLinkMode} onClose={() => onSelect(null)} run={run} />
       ) : (
-        <Regions detail={detail} run={run} />
+        <Regions key={subjectId} detail={detail} run={run} onSelect={onSelect} />
       )}
     </aside>
   );
@@ -164,6 +166,7 @@ function SkillEditor({ detail, skill, linkMode, onLinkMode, onClose, run }: {
   const titles = new Map(detail.units.flatMap((unit) => unit.skills).map((other) => [other.id, other.title]));
   titles.set(START_NODE, "Start flag");
   const links = [...(skill.start ? [START_NODE] : []), ...detail.links.flatMap(([a, b]) => (a === skill.id ? [b] : b === skill.id ? [a] : []))];
+  const notesPath = `/api/skills/${skill.id}/author-notes`;
   const patch = (fields: object) => run(`/api/skills/${skill.id}`, "PATCH", fields);
 
   return (
@@ -185,6 +188,8 @@ function SkillEditor({ detail, skill, linkMode, onLinkMode, onClose, run }: {
       </div>
       <p className="-mt-1 text-xs font-semibold leading-5 text-wolf">Cheatsheet uses: how often it can be opened per session. Empty is one per 3 questions.</p>
       <CheatsheetField value={skill.cheatsheet} onSave={async (cheatsheet) => { await patch({ cheatsheet }); }} />
+      <AuthorNotesField path={notesPath} onSave={async (changes) => !!(await run(notesPath, "PATCH", changes))} />
+      <QualityCheck path={`/api/skills/${skill.id}/lint`} />
       <p className="-mt-1 text-xs font-semibold leading-5 text-wolf">Exercises per tier: {TIERS.map((tier, index) => `${TIER_LABELS[tier]} ${skill.tierCounts[index]}`).join(" · ")}</p>
 
       <div>
@@ -282,13 +287,13 @@ function SettingInput({ label, value, min = 1, max, placeholder, onSave }: { lab
   );
 }
 
-function Regions({ detail, run }: { detail: SubjectDetail; run: Run }) {
+function Regions({ detail, run, onSelect }: { detail: SubjectDetail; run: Run; onSelect: (id: string) => void }) {
   const colors = regionColors(detail);
   const [confirming, setConfirming] = useState<string | null>(null);
-  if (!detail.units.length) return null;
   return (
     <div className="map-panel">
       <h2 className="map-panel-title">Regions</h2>
+      <QualityCheck path={`/api/subjects/${detail.subject.id}/lint`} onSelect={onSelect} />
       <p className="-mt-2 text-xs font-semibold leading-5 text-wolf">Click a skill on the map to edit it. Regions group skills into areas of the map.</p>
       <ul className="flex flex-col gap-2">
         {detail.units.map((unit) => (

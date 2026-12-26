@@ -1,4 +1,4 @@
-import { APP_VERSION, HALOLESSON_FILE_EXTENSION, isSubjectIcon, type ExportFile, MAX_AVATAR_LENGTH, SUBJECT_COLORS, type ItemKind, type Settings, type SubjectColor, type SubjectType, type Tier, type User } from "@halolesson/shared";
+import { MAX_IMPORT_BYTES, APP_VERSION, HALOLESSON_FILE_EXTENSION, isSubjectIcon, type ExportFile, MAX_AVATAR_LENGTH, SUBJECT_COLORS, type ItemKind, type Settings, type SubjectColor, type SubjectType, type Tier, type User } from "@halolesson/shared";
 import { resolve, sep } from "node:path";
 import {
   adminCreateUser,
@@ -24,7 +24,12 @@ import { authorRoutes, ankiRest } from "./agent/anki";
 import { withAnkiEvents } from "./anki/store";
 import { AnkiWriteError, forgetMirror, mediaResponse, undoAnki, ankiDecks, ankiNextCard, ankiStatus, answerAnkiCard, linkAnki, redownloadAnki, sweepOrphans, syncAnki, unlinkAnki, updateReviewKeys } from "./anki";
 import { handleMcp } from "./agent/mcp";
-import { AgentError, commit, readAnkiDecks, readAnkiNextCard, readAnkiStatus, readExport, readImportPreview, readLibrary, readInsight, readProgress, readStats, readSubject, report, setAnkiReviewKeys } from "./agent/ops";
+import { AgentError } from "./errors";
+import { publicOrigin } from "./origin";
+import { createTransfer, purgeTransfers, receiveUpload, sendDownload } from "./transfers";
+import { parseAuthorNotes, patchAuthorNotes, readAuthorNotes } from "./authorNotes";
+import { lintSkill, lintSubject } from "./lint";
+import { readExercises, readSkill, readLint, commit, readAnkiDecks, readAnkiNextCard, readAnkiStatus, readExport, readImportPreview, readLibrary, readInsight, readProgress, readStats, readSubject, report, setAnkiReviewKeys } from "./agent/ops";
 import { buildAgentPrompt, buildAgentSpec } from "./agent/prompt";
 import { agentFromRequest, createAgentToken, listAgentTokens, RateLimitError, revokeAgentToken, type AgentAuth } from "./agent/tokens";
 import { buildExport, checkImportOptions, getExportStats, importSubjects, parseImport, previewImport } from "./dataExport";
@@ -39,8 +44,6 @@ import { copySharedSubject, createShareLink, getShareLink, getSharedSubject, rev
 import { createFolder, getLibrary, moveItem, purgeTrash, restoreItem, setArchived, trashItem, updateFolder } from "./library";
 import { createSubject, getSubject, listSubjects, updateSubject } from "./subjects";
 import { createRegion, createSkill, deleteRegion, deleteSkill, linkSkills, ownedGraphSkill, unlinkSkills, updateRegion, updateSkill } from "./skillGraph";
-
-const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
 
 class UnauthorizedError extends Error {}
 
@@ -57,7 +60,7 @@ function requireAdmin(req: Request): User {
 }
 
 function errorResponse(error: unknown) {
-  if (error instanceof AgentError) return Response.json({ error: error.message, code: error.code }, { status: error.status });
+  if (error instanceof AgentError) return Response.json({ error: error.message, code: error.code, ...error.extra }, { status: error.status });
   if (error instanceof UnauthorizedError) return Response.json({ error: "Not signed in" }, { status: 401 });
   if (error instanceof ForbiddenError) return Response.json({ error: error.message }, { status: 403 });
   if (error instanceof SyntaxError) return Response.json({ error: "Invalid JSON body" }, { status: 400 });
@@ -140,16 +143,11 @@ async function readImport(req: Request) {
   return parseImport(readUpload(bytes));
 }
 
-// Where agents should reach this server: the browser's origin when a user is
-// creating a token, else whatever host the request came in on.
-function publicOrigin(req: Request): string {
-  if (process.env.PUBLIC_URL) return process.env.PUBLIC_URL.replace(/\/$/, "");
-  const origin = req.headers.get("origin");
-  if (origin && origin !== "null") return origin;
-  const url = new URL(req.url);
-  const proto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() || url.protocol.replace(":", "");
-  const host = req.headers.get("x-forwarded-host")?.split(",")[0]?.trim() || req.headers.get("host") || url.host;
-  return `${proto}://${host}`;
+const queryParams = (req: Request) => Object.fromEntries(new URL(req.url).searchParams);
+
+function noStore(response: Response) {
+  response.headers.set("Cache-Control", "no-store");
+  return response;
 }
 
 async function agentRoute(req: Request, handler: (auth: AgentAuth) => unknown, status = 200) {
@@ -433,7 +431,22 @@ const server = Bun.serve({
     },
     "/api/agent/spec": (req) => new Response(buildAgentSpec(publicOrigin(req)), { headers: { "Content-Type": "text/plain; charset=utf-8" } }),
     "/api/agent/library": (req) => agentRoute(req, (auth) => readLibrary(auth.user.id)),
-    "/api/agent/subjects/:id": (req) => agentRoute(req, (auth) => readSubject(auth.user.id, req.params.id)),
+    "/api/agent/subjects/:id": (req) => agentRoute(req, (auth) => readSubject(auth.user.id, req.params.id, queryParams(req))),
+    "/api/agent/skills/:id": { GET: req => agentRoute(req, auth => readSkill(auth.user.id, req.params.id, queryParams(req))) },
+    "/api/agent/exercises": { GET: req => agentRoute(req, auth => readExercises(auth.user.id, queryParams(req))) },
+    "/api/agent/lint": { GET: req => agentRoute(req, auth => readLint(auth.user.id, queryParams(req))) },
+    "/api/agent/transfers": {
+      POST: async req => noStore(await agentRoute(req, async auth =>
+        createTransfer({ userId: auth.user.id, tokenId: auth.tokenId }, publicOrigin(req), await req.json()))),
+    },
+    "/api/transfers/:token": async req => {
+      try {
+        if (req.method === "GET") return sendDownload(req.params.token);
+        return noStore(Response.json(await receiveUpload(req.params.token, req)));
+      } catch (error) {
+        return noStore(errorResponse(error));
+      }
+    },
     "/api/agent/skills/:id/insight": (req) => agentRoute(req, (auth) => readInsight(auth.user.id, req.params.id)),
     "/api/agent/progress": (req) => agentRoute(req, (auth) => readProgress(auth.user.id, new URL(req.url).searchParams.get("subjectId") || undefined)),
     "/api/agent/stats": (req) => agentRoute(req, (auth) => {
@@ -636,6 +649,17 @@ const server = Bun.serve({
         }
       },
     },
+    "/api/subjects/:id/lint": { GET: req => userRoute(req, user => lintSubject(user.id, req.params.id)) },
+    "/api/skills/:id/lint": { GET: req => userRoute(req, user => lintSkill(user.id, req.params.id)) },
+    "/api/skills/:id/author-notes": {
+      GET: req => userRoute(req, user => readAuthorNotes(user.id, req.params.id)),
+      PATCH: req => graphWrite(req, (userId, input) => {
+        const { subjectId } = ownedGraphSkill(userId, req.params.id);
+        readAuthorNotes(userId, req.params.id);
+        patchAuthorNotes(req.params.id, parseAuthorNotes(input));
+        return { subjectId };
+      }),
+    },
     "/api/skills/:id/insight": (req) => {
       try {
         const userId = requireUser(req).id;
@@ -754,6 +778,6 @@ const server = Bun.serve({
 
 purgeTrash();
 sweepOrphans();
-setInterval(() => purgeTrash(), 60 * 60 * 1000).unref();
+setInterval(() => { purgeTrash(); purgeTransfers(); }, 60 * 60 * 1000).unref();
 
 console.log(`haloLesson server listening on http://localhost:${server.port}`);

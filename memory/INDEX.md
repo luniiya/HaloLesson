@@ -60,3 +60,6 @@
 - [Colors, levels, coin](halolesson/subject-colors-levels-coin.md) — 15 color presets, level label renames, gold coin skills, host bun runs only via docker
 - [Cheatsheets](halolesson/cheatsheets.md) — per-skill markdown cheatsheet, limited openings per session
 - [Code blocks](halolesson/code-blocks.md) — highlight.js fenced code in cheatsheets + exercise text; host bun crashes, use docker bun
+- [MCP authoring overhaul](halolesson/mcp-authoring-overhaul.md) — 2026-12-26: spec for the 8-point agent report (MCP_AUTHORING_OVERHAUL_SPEC.md), not built yet; host bun works again
+- [MCP integration tests](halolesson/mcp-authoring-overhaul.md) — 2026-12-26 integration complete, including the 60-exercise lifecycle
+- [PWA surface](halolesson/pwa-surface.md) — Android launch and navigation colors

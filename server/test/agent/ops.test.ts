@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { AgentError, commit, readLibrary, readProgress, readSubject } from "../../src/agent/ops";
+import { AgentError } from "../../src/errors";
+import { commit, readLibrary, readProgress, readSubject } from "../../src/agent/ops";
 import { submitAttempt } from "../practice-helper";
 import { makeUser } from "../helpers";
 
@@ -79,7 +80,7 @@ describe("units and skills", () => {
     const saved = put(user.id, { op: "putSkill", skill: { unitId, title: "S", exercises: [mc("one"), mc("two"), mc("three")] } });
     const [one, , three] = saved.result.exerciseIds as string[];
     const next = put(user.id, {
-      op: "putSkill",
+      op: "putSkill", replace: true,
       skill: { id: saved.result.id, exercises: [{ ...mc("three edited"), id: three }, ft("new"), { ...mc("one"), id: one }] },
     });
     const ids = next.result.exerciseIds as string[];

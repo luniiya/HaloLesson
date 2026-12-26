@@ -255,6 +255,7 @@ export interface Unit {
 }
 
 export interface Skill {
+  hasAuthorNotes: boolean;
   id: string;
   unitId: string;
   title: string;
@@ -319,6 +320,29 @@ export const TIER_LABELS: Record<Tier, string> = { easy: "Easy", medium: "Medium
 export function isTier(value: unknown): value is Tier {
   return typeof value === "string" && (TIERS as readonly string[]).includes(value);
 }
+
+export const MAX_GROUP_LENGTH = 60;
+export const MAX_AUTHOR_NOTES_LENGTH = 20_000;   // per entry
+export const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
+
+// Notes for whoever writes the lessons: about the whole skill, or one tier.
+export const AUTHOR_NOTE_KEYS = ["skill", ...TIERS] as const;
+export type AuthorNoteKey = (typeof AUTHOR_NOTE_KEYS)[number];
+export type AuthorNotes = Partial<Record<AuthorNoteKey, string>>; // empty entries are left out
+
+export const LINT_RULES = ["longest_answer", "answer_position", "duplicate_options",
+  "duplicate_match_right", "similar_prompts", "large_group"] as const;
+export type LintRule = (typeof LINT_RULES)[number];
+export interface LintWarning {
+  rule: LintRule;
+  severity: "problem" | "hint";
+  skillId: string | null;      // null: about the whole subject
+  skillTitle: string | null;
+  message: string;             // one plain sentence, with the numbers
+  exerciseIds: string[];       // up to 20, worst first
+  count: number;               // how many exercises are affected in total
+}
+export interface LintReport { checked: number; warnings: LintWarning[] }
 
 // Skill settings: defaults and bounds.
 export const DEFAULT_SESSION_SIZE = 10;
@@ -494,6 +518,7 @@ export interface ExportAttempt {
 }
 
 export interface ExportExercise {
+  group?: string;
   // Stable across copies (format 2): importing a file again can update instead of duplicating.
   id?: string;
   // Missing in older files: easy.
@@ -516,6 +541,8 @@ export interface ExportExercise {
 }
 
 export interface ExportSkill {
+  // Full backups only.
+  authorNotes?: AuthorNotes;
   id?: string;
   title: string;
   description: string;
@@ -623,7 +650,11 @@ export interface ImportPreviewItem {
   // Folder names from the top, for backups.
   folderPath: string[];
   // Your existing copy of this item, if you have one.
-  match: { id: string; name: string } | null;
+  match: {
+    id: string;
+    name: string;
+    removes: { units: number; skills: number; exercises: number };
+  } | null;
 }
 
 export interface ImportPreview {

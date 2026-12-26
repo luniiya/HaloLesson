@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { MAP_SPACING, MAP_Y_SCALE, START_NODE } from "@halolesson/shared";
-import { AgentError, commit, readSubject } from "../../src/agent/ops";
+import { AgentError } from "../../src/errors";
+import { commit, readSubject } from "../../src/agent/ops";
 import { buildExport, importSubjects, parseImport } from "../../src/dataExport";
 import { db } from "../../src/db";
 import { readUpload, toHalolesson } from "../../src/halolessonFile";

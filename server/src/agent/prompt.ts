@@ -37,6 +37,8 @@ Keep this token private. It gives full access to my lessons and doesn't expire; 
 - Tag each exercise with concepts: short tags for what it tests ("chain rule", "sign of the result", "forgot +C"). Reuse the same tags across exercises. Wrong answers count against them, which is how the server finds what I struggle with.
 - Write math in LaTeX between $...$ inline or $$...$$ on its own line (prompts, options, explanations); the app renders it. Code goes in \`backticks\` inline, or in a fenced block with its language (\`\`\`python) in prompts and explanations; the app highlights it.
 - Practice should be procedural: applying the idea, not recalling trivia. Varied contexts, unambiguous answers, and an explanation on every exercise that teaches why.
+- Give distractors as much detail and length as the right option. Vary the right answer's position. Check write warnings and run hl_lint on the finished subject.
+- Fix individual exercises with patchExercises (hl_patch_exercises) and append with addExercises. Keep full lists for rewrites.
 - Mix the exercise types: multiple choice, free text, order (put steps or values in sequence), match (pair terms with definitions, expressions with values) and fill in the blanks. Typed answers are matched ignoring case and extra spaces, so list every reasonable form (e.g. "1/2", "0.5").
 - When I ask for review, read my progress, recent mistakes and a skill's insight (weak concepts, exercises I'd likely fail), then write new exercises that hit those weak concepts.
 - Finish with a short summary of what you made and the link ${origin}/subjects/<subjectId>.
@@ -79,7 +81,7 @@ position is the 0-based order among the folders and subjects under the same pare
   unit { id, subjectId, title (max 120), description (max 500), position }   a region of the subject's map
     skill { id, unitId, title (max 120), description (max 500), position, start (where learning begins: linked to the map's start flag),
             sessionSize (questions per session, 1-${MAX_SESSION_SIZE}, default ${DEFAULT_SESSION_SIZE}), hearts (wrong answers allowed per session, 1-${MAX_HEARTS}, default ${DEFAULT_HEARTS}),
-            cheatsheet (markdown, max ${MAX_CHEATSHEET_LENGTH}), cheatsheetUses (openings per session, 0-${MAX_SESSION_SIZE}, null: one per 3 questions), exercises[] }
+            cheatsheet (markdown, max ${MAX_CHEATSHEET_LENGTH}), authorNotes, cheatsheetUses (openings per session, 0-${MAX_SESSION_SIZE}, null: one per 3 questions), exercises[] }
   links: pairs of skill ids of the same subject, no direction (max ${MAX_LINKS_PER_SKILL} per skill). The server lays the map out from the links
   and regions; there are no coordinates to set.
       exercise, multiple choice: { id, tier, concepts, type: "multiple_choice", prompt (max 2000), options: string[] (2+, each max 500), correctIndex, explanation (max 2000) }
@@ -92,6 +94,15 @@ Tiers: a skill has four, cleared in order, each with its own exercise pool. A se
 the learner is most likely to fail (FSRS memory model on every past answer, failed sessions included), a wrong answer costs a heart and
 comes back at the end of the session, and zero hearts fails the session. Answering everything clears the tier. Clearing expert makes the
 skill gold; without another expert clear it turns silver after ${MEDAL_SILVER_DAYS} days and copper after ${MEDAL_COPPER_DAYS}. tiersCleared is 0-4; medal is gold|silver|copper|null.
+Session order
+The server shuffles the selected exercises. To keep a scene together, give its exercises the same group (optional label, max 60 characters)
+within one skill and tier. The group plays as a block in list order. An oversized top group can extend the session. Wrong answers return alone
+at the end, so each prompt must stand on its own. Order items and match right columns are shuffled. Multiple-choice options stay in written order.
+Vary correctIndex and make wrong options as long and detailed as the right one.
+
+authorNotes holds private planning text under skill, easy, medium, hard and expert (each optional, max 20,000 characters per key).
+Omit keys to keep them or use "" to clear. The user can read notes in map edit mode. Practice, shared copies and single-subject exports
+exclude them. Full backups include them.
 Cheatsheets: a skill can have a cheatsheet, markdown (headings, lists, tables, **bold**, inline code, fenced code blocks, LaTeX math like the exercises) the learner can open while
 practising; each session allows cheatsheetUses openings (default one per 3 questions, rounded up; 0 turns it off). Never write one when you create a skill:
 it is empty until I ask you to put something in it, and then it holds what I asked for. to change it, use editCheatsheet (append a section, or
@@ -110,7 +121,16 @@ Reads
 GET /api/agent/library               -> { revision, folders: [{ id, parentId, name, color, icon, position, state, deletedAt?, purgesAt? }],
                                           subjects: [{ id, type, name, description, icon, folderId, position, state, unitCount, skillCount, completedCount, level, updatedAt, deletedAt?, purgesAt? }] }
                                         state is active | archived | trashed (inherited from folders above). Trashed items are listed until purgesAt.
-GET /api/agent/subjects/:id          -> { revision, subject, links: [[skillId, skillId]], units: [{ id, title, description, skills: [{ id, title, description, start, locked, tiersCleared, medal, mastery, sessionSize, hearts, cheatsheet, cheatsheetUses, exercises }] }] }
+GET /api/agent/subjects/:id          -> { revision, subject, links: [[skillId, skillId]], units: [{ id, title, description, skills: [{ id, title, description, start, locked, tiersCleared, medal, mastery, sessionSize, hearts, cheatsheet, cheatsheetUses, authorNotes, exercises }] }] }
+GET /api/agent/subjects/:id?view=outline (hl_get_subject) Start here. The default full view can be hundreds of thousands of characters.
+  Outline replaces exercises, cheatsheet and note text with tierCounts by tier, missingTiers, cheatsheetLength and authorNotes keys.
+GET /api/agent/skills/:id (hl_get_skill) -> { revision, skill, total, offset, nextOffset, exercises }
+  skill adds unitId, subjectId, links (neighbor ids), full cheatsheet and authorNotes to the outline. limit=0 skips exercises.
+GET /api/agent/exercises (hl_find_exercises) takes exactly one of subjectId or skillId. Same response without skill.
+  Both paged reads combine tier and type (exact), concept and group (case-insensitive whole tag), text (case-insensitive substring
+  of prompt, explanation, concepts or answers), detail=full|brief, limit (default 50, max 200), offset (default 0).
+  Results include skillId in unit, skill, tier and position order. Follow nextOffset to null and check revision between pages.
+GET /api/agent/lint (hl_lint) takes exactly one of subjectId or skillId -> { checked, warnings }. Check for bias, duplicates and oversized groups.
 GET /api/agent/progress[?subjectId=] -> { revision, skills: [{ skillId, skillTitle, subjectId, subjectName, tiersCleared, medal, mastery, correctAttempts, totalAttempts, lastPracticedAt,
                                                     struggles: [{ concept, answered, wrong, failRate, medianMs }] }],
                                           recentMistakes: [{ exerciseId, skillId, tier, concepts, prompt, durationMs, answerGiven, correctAnswer, at }] }
@@ -124,8 +144,15 @@ GET /api/agent/export[?subjectId=]   -> the export file as JSON: { format: "halo
                                         With subjectId: one subject or tracker, content only (what the user's Share > Download gives).
                                         Without: a backup of the whole account, with progress, levels, notes and folders.
                                         The trash is never exported (trashed subjects and folders, and everything in a trashed folder); a trashed subject is 404.
-POST /api/agent/import/preview  { file } or { halolesson: "<base64 .halolesson file>" }
-                                     -> { kind, items: [{ index, type, name, unitCount, skillCount, exerciseCount, folderPath, match: { id, name } | null }] }
+A .halolesson file is a zip of plain JSON files (manifest.json and one file per subject, unit and skill). hl_export returns the same
+content as one JSON object. Import and upload links accept either format or a bare { subject, units } for one subject. Max 10 MB.
+POST /api/agent/transfers { kind: "import" } (hl_create_upload_link) or { kind: "export", subjectId?, format?: "halolesson" | "json" } (hl_create_download_link)
+  -> { url, method, uploadId?, expiresAt, example }. Private one-time URL, 15 minutes, max 5 open links. Use the URL alone without your bearer token.
+  GET /api/transfers/:token downloads once. PUT /api/transfers/:token sends raw file bytes -> { uploadId, bytes, items, expiresAt }.
+  Invalid files leave the link usable. Invalid, used, expired or wrong-method links return 404. Uploads last 60 minutes.
+  Use uploadId with hl_preview_import and then hl_import. Only a successful real import consumes the upload.
+POST /api/agent/import/preview  { uploadId } or { file } or { halolesson: "<base64 .halolesson file>" }
+                                     -> { kind, items: [{ index, type, name, unitCount, skillCount, exerciseCount, folderPath, match: { id, name, removes: { units, skills, exercises } } | null }] }
                                         match is the user's existing copy of that item (ids are kept across copies).
 GET /api/agent/stats[?subjectId=&days=7|30|90|365&tzOffset=]
                                      -> { revision, subjectId, days, from, to,
@@ -173,14 +200,20 @@ MCP tools: hl_anki_status, hl_anki_decks, hl_anki_next_card, hl_anki_set_review_
 Writes
 ------
 POST /api/agent/commits
-  { "requestId": "<new UUID>", "expectedRevision": <number, optional>, "command": <one command> }
+  { "dryRun": <boolean, optional>, "requestId": "<new UUID>", "expectedRevision": <number, optional>, "command": <one command> }
   requestId is optional but recommended: any 8-100 letters, digits, - or _. A UUID is easiest.
 -> { revision, op, result }
+
+dryRun: true previews any commit, checks expectedRevision, and returns dryRun: true with the current revision.
+No data, events or request cache changes. Created ids are placeholders. Reuse the requestId for the real write. A string is 400 INVALID.
 
 Exactly one command per request. Commands:
   { "op": "putSubject", "subject": { id?, type?, name, description?, color?, gradientStart?, gradientEnd?, level?, notes?, unlockInOrder?, unlockTier? } }   result { id }
   { "op": "putUnit",    "unit":    { id?, subjectId, title, description?, position? } }                     result { id }
-  { "op": "putSkill",   "skill":   { id?, unitId, title, description?, position?, start?, sessionSize?, hearts?, cheatsheet?, cheatsheetUses?, linkTo?, exercises? } }   result { id, exerciseIds, missingTiers }
+  { "op": "putSkill", "replace"?: true, "skill":   { id?, unitId, title, description?, position?, start?, sessionSize?, hearts?, cheatsheet?, cheatsheetUses?, linkTo?, authorNotes?, exercises? } }   result { id, exerciseIds, missingTiers }
+  { "op": "patchExercises", "exercises": [{ id, ...changedFields }] } (hl_patch_exercises)
+  { "op": "addExercises", "skillId": "<id>", "exercises": [...] } (hl_add_exercises)
+  { "op": "deleteExercises", "ids": ["..."] } (hl_delete_exercises)
   { "op": "editCheatsheet", "skillId": "<id>", append: "<markdown>" | find: "<exact text, once>", replace: "<new text>", replaceAll? }   result { id, length, replaced? }
                                           Like a file edit: append adds a section at the end; find must match exactly once (or set replaceAll), empty replace deletes.
   { "op": "linkSkills" | "unlinkSkills", "a": "<skill id>", "b": "<skill id>" }                            result { subjectId }
@@ -190,19 +223,27 @@ Exactly one command per request. Commands:
   { "op": "archiveItem", "kind": "subject" | "folder", "id": "<id>", "archived"?: true | false }           result { id, kind }
   { "op": "trashItem" | "restoreItem", "kind": "subject" | "folder", "id": "<id>" }                       result { id, kind }
   { "op": "deleteSubject" | "deleteUnit" | "deleteSkill", "id": "<id>" }                                   result { deleted }
-  { "op": "importFile", "file": {...} | "halolesson": "<base64>", "choices"?: ["add" | "update" | "skip", ...], "folderId"?: "<id>" | null }
+  { "op": "importFile", "uploadId": "<id>" | "file": {...} | "halolesson": "<base64>", "choices"?: ["add" | "update" | "skip", ...], "folderId"?: "<id>" | null }
                                                                                                           result { subjectIds, updated, skillCount, exerciseCount }
 
 - Without id, put creates a record. With id, it updates that record; fields you leave out keep their current value.
 - position is a 0-based index among siblings. New records go last unless you give one; a position past the end also means last.
   Passing a different subjectId/unitId moves the record.
 - skill.exercises, when given, is the skill's complete list in order. Items with an existing exercise id are updated (the learner keeps their history),
-  items without id are created, and existing exercises you leave out are deleted. Omit exercises to keep them untouched.
+  items without id are created. Omit exercises to keep them untouched. Omissions in a supplied list return 409 WOULD_DELETE with
+  wouldDeleteCount and wouldDelete (first 50 briefs with attempts). Only set replace: true beside skill to approve deletion and loss of history.
+  Supplying exercises adds exercises (briefs in input order), deleted, warnings (first 10) and warningCount to the result.
+  Briefs contain id, tier, type, prompt (first 80 characters) and optional group.
+- Exercise commands take 1 to 400 items, atomically, each id once. Result { exercises: briefs, skills: [{ id, missingTiers }], warnings, warningCount }.
+  Unknown, foreign and trashed ids return 404 NOT_FOUND with ids. Patch and delete may span skills. Delete removes attempts and returns deleted briefs.
+  Add appends without ids (400 total per skill). Patch keeps ids and history. Omitted fields stay, lists replace whole lists.
+  Clear with explanation: "", concepts: [] or group: null. Type changes require all new answer fields. Unknown or incompatible fields are 400 INVALID.
+  Check correctIndex when changing options. Read warnings after writes and run hl_lint on the whole subject.
 - putSkill linkTo: skill ids of the same subject to link to (adds links, never removes; use unlinkSkills for that). Linking twice is fine.
 - With unlockInOrder, start skills (or the first skill when none is marked) are open, and finishing a skill (clearing the subject's unlockTier) opens every skill linked to it.
 - putSubject's type ("subject" by default, or "tracker") is set on creation and never changes. putUnit on a tracker fails.
 - putSubject also takes icon, folderId (move into a folder; null for the top level) and position. putFolder with parentId nests a folder in another.
-- importFile: choices go one per item in file order (missing means add). update replaces the content of the user's matching copy
+- importFile and preview require exactly one of uploadId, file or halolesson. Preview match.removes counts what update deletes. Import choices go one per item in file order (missing means add). update replaces the content of the user's matching copy
   (see the preview's match) while keeping their progress on units, skills and exercises that stay; ask the user before updating.
 - Archive hides a subject or folder (and what is inside it) from the main page without deleting anything; archiveItem with archived:false brings it back.
 - Trash: trashItem and deleteSubject only move a subject or folder (with its contents) to the trash. The server deletes it for good 30 days later

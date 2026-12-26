@@ -15,6 +15,7 @@ describe("library events", () => {
 
     expect(await decode(reader)).toContain("event: ready");
     expect(await decode(otherReader)).toContain("event: ready");
+    commit(user.id, { dryRun: true, command: { op: "putSubject", subject: { name: "Preview" } } });
     const saved = commit(user.id, { command: { op: "putSubject", subject: { name: "Live" } } });
     const chunk = await decode(reader);
     expect(chunk).toContain("event: library");

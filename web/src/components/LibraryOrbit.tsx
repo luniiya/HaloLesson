@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { Link, useNavigate } from "react-router";
 import { IconCheck, IconMinus, IconPlus, IconStarFilled } from "@tabler/icons-react";
@@ -116,7 +116,7 @@ export default function LibraryOrbit({ library, open, onOpenChange, editing, cen
   const shown = pending ?? library;
   // Circles stay put while dragging (shifting them would slide folders away
   // from the pointer); the circle whose slot would be taken is highlighted.
-  const { placed, opened } = layoutOrbit(shown, open);
+  const { placed, opened } = useMemo(() => layoutOrbit(shown, open), [shown, open]);
   const drawn = useLeavingNodes(placed);
   const swapId = drag?.moved && drag.target?.kind === "swap" ? drag.target.node.entry?.item.id : null;
   const gap = drag?.moved && drag.target?.kind === "gap" ? drag.target : null;

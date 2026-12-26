@@ -334,3 +334,22 @@ if (!columnsOf("subjects").includes("unlock_tier")) db.exec("ALTER TABLE subject
 // question it was last opened on, since reopening on that question is free.
 if (!columnsOf("skills").includes("cheatsheet")) db.exec("ALTER TABLE skills ADD COLUMN cheatsheet TEXT NOT NULL DEFAULT ''; ALTER TABLE skills ADD COLUMN cheatsheet_uses INTEGER");
 if (!columnsOf("practice_sessions").includes("cheat_uses")) db.exec("ALTER TABLE practice_sessions ADD COLUMN cheat_uses INTEGER NOT NULL DEFAULT 0; ALTER TABLE practice_sessions ADD COLUMN cheat_left INTEGER NOT NULL DEFAULT 0; ALTER TABLE practice_sessions ADD COLUMN cheat_exercise TEXT");
+
+if (!columnsOf("exercises").includes("group_key")) db.exec("ALTER TABLE exercises ADD COLUMN group_key TEXT");
+if (!columnsOf("skills").includes("author_notes_json")) db.exec("ALTER TABLE skills ADD COLUMN author_notes_json TEXT NOT NULL DEFAULT '{}'");
+db.exec(`
+  CREATE TABLE IF NOT EXISTS transfers (
+    id TEXT PRIMARY KEY,                 -- the uploadId
+    token_hash TEXT UNIQUE NOT NULL,     -- SHA-256; the token itself is never stored
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    agent_token_id TEXT NOT NULL REFERENCES agent_tokens(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,                  -- import | export
+    subject_id TEXT,                     -- export: one subject; NULL: whole account
+    format TEXT NOT NULL DEFAULT 'halolesson', -- export: halolesson | json
+    data BLOB,                           -- import: the uploaded bytes
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    used_at TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_transfers_user ON transfers(user_id);
+`);

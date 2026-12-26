@@ -1,7 +1,7 @@
 // haloLesson service worker: makes the app installable and keeps the shell
 // working on a flaky connection. The API is never cached, so data is always
 // live; pages fall back to the last cached shell when offline.
-const CACHE = "halolesson-shell-v2";
+const CACHE = "halolesson-shell-v3";
 const SHELL = ["/", "/favicon.svg", "/manifest.webmanifest", "/icons/icon-192.png"];
 
 self.addEventListener("install", (event) => {

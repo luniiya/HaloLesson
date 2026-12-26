@@ -76,11 +76,19 @@ function toPracticeExercise(row: ExerciseRow, sessionId: string): PracticeExerci
   return { id: row.id, type: row.type, prompt: row.prompt, ...practiceFields(row.type, row.content_json, sessionId + row.id) };
 }
 
+function liveQueue(row: SessionRow): ExerciseRow[] {
+  const queue = db.query<ExerciseRow, [string]>(`
+    SELECT e.* FROM json_each(?) q JOIN exercises e ON e.id = q.value ORDER BY q.key
+  `).all(row.queue_json);
+  if (!queue.length && row.status === "active") {
+    row.status = "quit";
+    db.run("UPDATE practice_sessions SET status = 'quit', ended_at = ? WHERE id = ?", [new Date().toISOString(), row.id]);
+  }
+  return queue;
+}
+
 function toSession(row: SessionRow, skill: SkillRow): PracticeSession {
-  const queue = JSON.parse(row.queue_json) as string[];
-  const rows = new Map(
-    db.query<ExerciseRow, [string]>("SELECT * FROM exercises WHERE id IN (SELECT value FROM json_each(?))").all(row.queue_json).map((exercise) => [exercise.id, exercise]),
-  );
+  const queue = liveQueue(row);
   return {
     id: row.id,
     skillId: skill.id,
@@ -94,9 +102,9 @@ function toSession(row: SessionRow, skill: SkillRow): PracticeSession {
     cheatsheetLeft: row.cheat_left,
     status: row.status,
     // Exercises deleted mid-session drop out of the queue.
-    queue: queue.flatMap((id) => (rows.has(id) ? [toPracticeExercise(rows.get(id)!, row.id)] : [])),
+    queue: queue.map(exercise => toPracticeExercise(exercise, row.id)),
     done: row.done,
-    total: row.total,
+    total: row.done + queue.length,
     answered: row.answered,
     correct: row.correct,
   };
@@ -144,13 +152,13 @@ export function getSession(userId: string, sessionId: string): PracticeSession {
 // it was already opened on this question (reading it again is free).
 export function openCheatsheet(userId: string, sessionId: string): CheatsheetOpening {
   const row = ownedSession(userId, sessionId);
-  if (row.status !== "active") throw new Error("This session is over");
+  const current = liveQueue(row)[0];
+  if (!current || row.status !== "active") throw new Error("This session is over");
   const { cheatsheet } = ownedSkill(userId, row.skill_id);
   if (!row.cheat_uses || !cheatsheet.trim()) throw new Error("This session has no cheatsheet");
-  const current = (JSON.parse(row.queue_json) as string[])[0] ?? null;
   // The same question counts again after a wrong answer sends it round the queue.
-  const marker = current === null ? null : `${current}:${row.answered}`;
-  if (marker !== null && row.cheat_exercise === marker) return { cheatsheet, cheatsheetLeft: row.cheat_left };
+  const marker = `${current.id}:${row.answered}`;
+  if (row.cheat_exercise === marker) return { cheatsheet, cheatsheetLeft: row.cheat_left };
   if (row.cheat_left <= 0) throw new Error("No cheatsheet openings left this session");
   db.run("UPDATE practice_sessions SET cheat_left = cheat_left - 1, cheat_exercise = ? WHERE id = ?", [marker, sessionId]);
   return { cheatsheet, cheatsheetLeft: row.cheat_left - 1 };
@@ -168,16 +176,14 @@ const MAX_ANSWER_MS = 30 * 60 * 1000;
 // Answers the session's current exercise (the head of its queue).
 export function answerSession(userId: string, sessionId: string, exerciseId: unknown, answer: unknown, durationMs?: unknown): AttemptResult {
   const row = ownedSession(userId, sessionId);
-  if (row.status !== "active") throw new Error("This session is over. Start a new one");
-  const queue = JSON.parse(row.queue_json) as string[];
-  if (queue[0] !== exerciseId) throw new Error("That isn't the current question");
-  const exercise = db.query<ExerciseRow, [string]>("SELECT * FROM exercises WHERE id = ?").get(queue[0]);
-  if (!exercise) throw new Error("Exercise not found");
+  const [exercise, ...rest] = liveQueue(row);
+  if (!exercise || row.status !== "active") throw new Error("This session is over. Start a new one");
+  if (exercise.id !== exerciseId) throw new Error("That isn't the current question");
   const { correct, correctAnswer } = checkAnswer(exercise.type, exercise.prompt, exercise.content_json, answer);
   const retry = Boolean(db.query("SELECT 1 FROM attempts WHERE session_id = ? AND exercise_id = ?").get(sessionId, exercise.id));
   const duration = typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs >= 0 && durationMs <= MAX_ANSWER_MS ? Math.round(durationMs) : null;
 
-  queue.shift();
+  const queue = rest.map(item => item.id);
   if (!correct) queue.push(exercise.id);
   const heartsLeft = correct ? row.hearts_left : row.hearts_left - 1;
   const status: SessionStatus = heartsLeft <= 0 ? "failed" : queue.length === 0 ? "cleared" : "active";

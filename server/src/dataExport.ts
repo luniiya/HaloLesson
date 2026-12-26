@@ -1,16 +1,12 @@
 import { ankiLinkForExport } from "./anki";
 import {
-  BLANK,
   DEFAULT_HEARTS,
-  EXERCISE_TYPES,
   DEFAULT_SESSION_SIZE,
   MAX_CHEATSHEET_LENGTH,
   MAX_HEARTS,
   MAX_SESSION_SIZE,
   isLevel,
   isTier,
-  MAX_CONCEPT_LENGTH,
-  MAX_CONCEPTS,
   TIERS,
   isSubjectIcon,
   isSubjectType,
@@ -36,9 +32,13 @@ import {
   type SubjectColor,
 } from "@halolesson/shared";
 import { db } from "./db";
-import { contentFields, contentJson } from "./exercises";
+import { parseAuthorNotes, patchAuthorNotes, storedAuthorNotes } from "./authorNotes";
+import { insertExercise, updateExercise } from "./exerciseStore";
+import { contentFields } from "./exercises";
 import { getLibrary, subjectState } from "./library";
 import { getSubject, nextPosition, recordLevel } from "./subjects";
+import { list, parseExercise, record, text } from "./exerciseInput";
+export { list, parseExercise, record, text } from "./exerciseInput";
 
 export const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 const MAX_SUBJECTS = 100;
@@ -71,6 +71,7 @@ interface ExerciseRow {
   explanation: string;
   tier: number;
   concepts_json: string;
+  group_key: string | null;
 }
 
 interface ProgressRow {
@@ -126,7 +127,7 @@ const lineageOf = (table: "units" | "skills", ids: string[]) =>
 function exportExercise(row: ExerciseRow): ExportExercise {
   const concepts = JSON.parse(row.concepts_json) as string[];
   const shared = { tier: TIERS[row.tier] ?? "easy", ...(concepts.length ? { concepts } : {}) };
-  return { ...shared, type: row.type, prompt: row.prompt, ...contentFields(row.type, row.content_json), explanation: row.explanation };
+  return { ...shared, ...(row.group_key ? { group: row.group_key } : {}), type: row.type, prompt: row.prompt, ...contentFields(row.type, row.content_json), explanation: row.explanation };
 }
 
 function exportSubject(userId: string, row: SubjectRow, includeProgress: boolean, ids: FileIds): ExportSubject {
@@ -186,6 +187,7 @@ function exportSubject(userId: string, row: SubjectRow, includeProgress: boolean
             }),
         };
         if (includeProgress) {
+          if (skill.hasAuthorNotes) exported.authorNotes = storedAuthorNotes(skill.id);
           const progress = db
             .query<ProgressRow, [string, string]>("SELECT * FROM skill_progress WHERE user_id = ? AND skill_id = ?")
             .get(userId, skill.id);
@@ -257,88 +259,6 @@ export function buildExport(userId: string, subjectId?: string): ExportFile {
   return { format: "halolesson", formatVersion: EXPORT_FORMAT_VERSION, kind: "backup", exportedAt, folders, subjects, anki: ankiLinkForExport(userId) };
 }
 
-export function record(value: unknown, where: string): Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`${where} must be an object`);
-  return value as Record<string, unknown>;
-}
-
-export function list(value: unknown, where: string): unknown[] {
-  if (value === undefined) return [];
-  if (!Array.isArray(value)) throw new Error(`${where} must be a list`);
-  return value;
-}
-
-export function text(value: unknown, where: string, max: number, required = false): string {
-  const result = typeof value === "string" ? value.trim() : "";
-  if (required && !result) throw new Error(`${where} is required`);
-  if (result.length > max) throw new Error(`${where} must be ${max} characters or fewer`);
-  return result;
-}
-
-function strings(value: unknown, where: string): string[] {
-  return list(value, where).map((item, index) => text(item, `${where} ${index + 1}`, 500, true));
-}
-
-function parseConcepts(value: unknown, where: string): string[] {
-  if (value === undefined || value === null) return [];
-  const concepts = strings(value, `${where} concept`).map((concept) => {
-    if (concept.length > MAX_CONCEPT_LENGTH) throw new Error(`${where} concepts must be ${MAX_CONCEPT_LENGTH} characters or fewer`);
-    return concept;
-  });
-  const unique = [...new Map(concepts.map((concept) => [concept.toLocaleLowerCase(), concept])).values()];
-  if (unique.length > MAX_CONCEPTS) throw new Error(`${where} can list at most ${MAX_CONCEPTS} concepts`);
-  return unique;
-}
-
-export function parseExercise(value: unknown, where: string): ExportExercise {
-  const input = record(value, where);
-  const prompt = text(input.prompt, `${where} prompt`, 2000, true);
-  const explanation = text(input.explanation, `${where} explanation`, 2000);
-  if (input.tier !== undefined && input.tier !== null && !isTier(input.tier)) throw new Error(`${where} tier must be one of ${TIERS.join(", ")}`);
-  const shared = { tier: isTier(input.tier) ? input.tier : "easy" as const, concepts: parseConcepts(input.concepts, where), explanation };
-  if (input.type === "multiple_choice") {
-    const options = strings(input.options, `${where} option`);
-    const correctIndex = input.correctIndex;
-    if (options.length < 2) throw new Error(`${where} needs at least 2 options`);
-    if (typeof correctIndex !== "number" || !Number.isInteger(correctIndex) || correctIndex < 0 || correctIndex >= options.length) {
-      throw new Error(`${where} correctIndex must point to one of its options`);
-    }
-    return { ...shared, type: "multiple_choice", prompt, options, correctIndex };
-  }
-  if (input.type === "free_text") {
-    const answers = strings(input.answers, `${where} answer`);
-    if (answers.length === 0) throw new Error(`${where} needs at least one accepted answer`);
-    return { ...shared, type: "free_text", prompt, answers };
-  }
-  if (input.type === "order") {
-    const items = strings(input.items, `${where} item`);
-    if (items.length < 2) throw new Error(`${where} needs at least 2 items to order`);
-    return { ...shared, type: "order", prompt, items };
-  }
-  if (input.type === "match") {
-    const pairs = list(input.pairs, `${where} pairs`).map((pair, index) => {
-      const sides = strings(pair, `${where} pair ${index + 1} side`);
-      if (sides.length !== 2) throw new Error(`${where} pair ${index + 1} must be [left, right]`);
-      return sides as [string, string];
-    });
-    if (pairs.length < 2) throw new Error(`${where} needs at least 2 pairs to match`);
-    if (new Set(pairs.map(([left]) => left.toLocaleLowerCase())).size !== pairs.length) throw new Error(`${where} left items must all differ`);
-    return { ...shared, type: "match", prompt, pairs };
-  }
-  if (input.type === "fill_blanks") {
-    const blanks = list(input.blanks, `${where} blanks`).map((answers, index) => {
-      const accepted = strings(answers, `${where} blank ${index + 1} answer`);
-      if (!accepted.length) throw new Error(`${where} blank ${index + 1} needs at least one accepted answer`);
-      return accepted;
-    });
-    const gaps = prompt.split(BLANK).length - 1;
-    if (!gaps) throw new Error(`${where} prompt needs at least one ${BLANK} blank`);
-    if (gaps !== blanks.length) throw new Error(`${where} prompt has ${gaps} ${BLANK} blanks but ${blanks.length} lists of answers`);
-    return { ...shared, type: "fill_blanks", prompt, blanks };
-  }
-  throw new Error(`${where} type must be one of ${EXERCISE_TYPES.join(", ")}`);
-}
-
 function parseProgress(value: unknown): ExportSkill["progress"] {
   if (!value || typeof value !== "object") return undefined;
   const input = value as Record<string, unknown>;
@@ -391,12 +311,21 @@ const fileId = (value: unknown) => (typeof value === "string" && FILE_ID.test(va
 // Out-of-range skill settings fall back to the defaults instead of failing the import.
 const setting = (value: unknown, max: number) => (typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= max ? value : undefined);
 const tierIndex = (tier: Tier | undefined) => Math.max(0, TIERS.indexOf(tier ?? "easy"));
-const tierOf = (exercise: ExportExercise) => tierIndex(exercise.tier);
-const conceptsJson = (exercise: ExportExercise) => JSON.stringify(exercise.concepts ?? []);
+
+function optionalNotes(value: unknown) {
+  if (value === undefined) return undefined;
+  try {
+    return parseAuthorNotes(value);
+  } catch {
+    // Invalid optional metadata must not prevent restoring the lesson.
+    return undefined;
+  }
+}
 
 function writeSkillSettings(skillId: string, skill: ExportSkill): void {
   db.run("UPDATE skills SET session_size = ?, hearts = ?, cheatsheet_uses = ? WHERE id = ?", [skill.sessionSize ?? DEFAULT_SESSION_SIZE, skill.hearts ?? DEFAULT_HEARTS, skill.cheatsheetUses ?? null, skillId]);
   // A file without a cheatsheet (a shared copy) leaves the one you already have alone.
+  if (skill.authorNotes) patchAuthorNotes(skillId, skill.authorNotes);
   if (skill.cheatsheet !== undefined) db.run("UPDATE skills SET cheatsheet = ? WHERE id = ?", [skill.cheatsheet, skillId]);
 }
 
@@ -462,6 +391,7 @@ function parseSubject(value: unknown, where: string, folderCount = 0, index = 0)
             start: skill.start === true,
             links: Array.isArray(skill.links) ? skill.links.flatMap((link) => fileId(link) ?? []).slice(0, MAX_LINKS_PER_SKILL) : [],
             sessionSize: setting(skill.sessionSize, MAX_SESSION_SIZE),
+            authorNotes: optionalNotes(skill.authorNotes),
             hearts: setting(skill.hearts, MAX_HEARTS),
             cheatsheet: typeof skill.cheatsheet === "string" ? skill.cheatsheet.slice(0, MAX_CHEATSHEET_LENGTH) : undefined,
             cheatsheetUses: typeof skill.cheatsheetUses === "number" && Number.isInteger(skill.cheatsheetUses) && skill.cheatsheetUses >= 0 && skill.cheatsheetUses <= MAX_SESSION_SIZE ? skill.cheatsheetUses : undefined,
@@ -517,12 +447,41 @@ export function parseImport(value: unknown): ParsedImport {
 
 // Your existing copy of a file's subject: same type, not in the trash, and
 // either the very item that was exported or a copy made from it.
-function findMatch(userId: string, subject: ExportSubject): { id: string; name: string } | null {
+function findMatch(userId: string, subject: ExportSubject) {
   if (!subject.id) return null;
-  return db.query<{ id: string; name: string }, [string, string, string, string]>(`
+  const match = db.query<{ id: string; name: string }, [string, string, string, string]>(`
     SELECT id, name FROM subjects WHERE user_id = ? AND type = ? AND deleted_at IS NULL AND (id = ? OR origin_id = ?)
     ORDER BY updated_at DESC LIMIT 1
-  `).get(userId, subject.type ?? "subject", subject.id, subject.id) ?? null;
+  `).get(userId, subject.type ?? "subject", subject.id, subject.id);
+  return match && subjectState(userId, match.id) !== "trashed" ? match : null;
+}
+
+// Match across the entire subject so moving a child preserves its history.
+function updatePlan(subjectId: string, subject: ExportSubject) {
+  type Row = { id: string; lineage: string };
+  const units = new Map(db.query<Row, [string]>("SELECT id, COALESCE(origin_id, id) AS lineage FROM units WHERE subject_id = ?").all(subjectId).map((row) => [row.lineage, row.id]));
+  const skills = new Map(db.query<Row, [string]>("SELECT skills.id, COALESCE(skills.origin_id, skills.id) AS lineage FROM skills JOIN units ON units.id = skills.unit_id WHERE units.subject_id = ?").all(subjectId).map((row) => [row.lineage, row.id]));
+  const exercises = new Map(db.query<Row, [string]>(`SELECT exercises.id, COALESCE(exercises.origin_id, exercises.id) AS lineage FROM exercises
+    JOIN skills ON skills.id = exercises.skill_id JOIN units ON units.id = skills.unit_id WHERE units.subject_id = ?`).all(subjectId).map((row) => [row.lineage, row.id]));
+  function missing(existing: Map<string, string>, incoming: { id?: string }[]) {
+    const absent = new Map(existing);
+    for (const item of incoming) if (item.id) absent.delete(item.id);
+    return [...absent.values()];
+  }
+  const incomingSkills = subject.units.flatMap(unit => unit.skills);
+  const removed = {
+    units: missing(units, subject.units),
+    skills: missing(skills, incomingSkills),
+    exercises: missing(exercises, incomingSkills.flatMap(skill => skill.exercises)),
+  };
+  return { units, skills, exercises, removed };
+}
+
+function previewMatch(userId: string, subject: ExportSubject) {
+  const match = findMatch(userId, subject);
+  if (!match) return null;
+  const { units, skills, exercises } = updatePlan(match.id, subject).removed;
+  return { ...match, removes: { units: units.length, skills: skills.length, exercises: exercises.length } };
 }
 
 export function previewImport(userId: string, parsed: ParsedImport): ImportPreview {
@@ -547,7 +506,7 @@ export function previewImport(userId: string, parsed: ParsedImport): ImportPrevi
       skillCount: subject.units.reduce((sum, unit) => sum + unit.skills.length, 0),
       exerciseCount: subject.units.reduce((sum, unit) => sum + unit.skills.reduce((total, skill) => total + skill.exercises.length, 0), 0),
       folderPath: folderPath(subject.folder),
-      match: findMatch(userId, subject),
+      match: previewMatch(userId, subject),
     })),
   };
 }
@@ -593,12 +552,7 @@ function updateFromFile(subjectId: string, subject: ExportSubject) {
     subject.name, subject.description, subject.color, subject.gradientStart, subject.gradientEnd, subject.icon ?? null, subject.unlockInOrder ? 1 : 0, tierIndex(subject.unlockTier), now, subjectId,
   ]);
   const written = new Map<string, string>();
-  type Row = { id: string; lineage: string };
-  const units = new Map(db.query<Row, [string]>("SELECT id, COALESCE(origin_id, id) AS lineage FROM units WHERE subject_id = ?").all(subjectId).map((row) => [row.lineage, row.id]));
-  const skills = new Map(db.query<Row, [string]>("SELECT skills.id, COALESCE(skills.origin_id, skills.id) AS lineage FROM skills JOIN units ON units.id = skills.unit_id WHERE units.subject_id = ?").all(subjectId).map((row) => [row.lineage, row.id]));
-  const exercises = new Map(db.query<Row, [string]>(`SELECT exercises.id, COALESCE(exercises.origin_id, exercises.id) AS lineage FROM exercises
-    JOIN skills ON skills.id = exercises.skill_id JOIN units ON units.id = skills.unit_id WHERE units.subject_id = ?`).all(subjectId).map((row) => [row.lineage, row.id]));
-  const kept = { units: new Set<string>(), skills: new Set<string>(), exercises: new Set<string>() };
+  const { units, skills, exercises, removed } = updatePlan(subjectId, subject);
   subject.units.forEach((unit, unitIndex) => {
     let unitId = unit.id ? units.get(unit.id) : undefined;
     if (unitId) db.run("UPDATE units SET title = ?, description = ?, position = ? WHERE id = ?", [unit.title, unit.description, unitIndex, unitId]);
@@ -606,7 +560,6 @@ function updateFromFile(subjectId: string, subject: ExportSubject) {
       unitId = crypto.randomUUID();
       db.run("INSERT INTO units (id, subject_id, title, description, position, origin_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)", [unitId, subjectId, unit.title, unit.description, unitIndex, unit.id ?? null, now]);
     }
-    kept.units.add(unitId);
     unit.skills.forEach((skill, skillIndex) => {
       let skillId = skill.id ? skills.get(skill.id) : undefined;
       if (skillId) db.run("UPDATE skills SET unit_id = ?, title = ?, description = ?, position = ?, is_start = ? WHERE id = ?", [unitId!, skill.title, skill.description, skillIndex, skill.start ? 1 : 0, skillId]);
@@ -615,28 +568,18 @@ function updateFromFile(subjectId: string, subject: ExportSubject) {
         db.run("INSERT INTO skills (id, unit_id, title, description, position, is_start, origin_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [skillId, unitId!, skill.title, skill.description, skillIndex, skill.start ? 1 : 0, skill.id ?? null, now]);
       }
       writeSkillSettings(skillId, skill);
-      kept.skills.add(skillId);
       if (skill.id) written.set(skill.id, skillId);
       skill.exercises.forEach((exercise, exerciseIndex) => {
-        let exerciseId = exercise.id ? exercises.get(exercise.id) : undefined;
-        if (exerciseId) {
-          db.run("UPDATE exercises SET skill_id = ?, type = ?, prompt = ?, content_json = ?, explanation = ?, tier = ?, concepts_json = ?, position = ? WHERE id = ?", [
-            skillId!, exercise.type, exercise.prompt, contentJson(exercise), exercise.explanation, tierOf(exercise), conceptsJson(exercise), exerciseIndex, exerciseId,
-          ]);
-        } else {
-          exerciseId = crypto.randomUUID();
-          db.run("INSERT INTO exercises (id, skill_id, type, prompt, content_json, explanation, tier, concepts_json, position, origin_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
-            exerciseId, skillId!, exercise.type, exercise.prompt, contentJson(exercise), exercise.explanation, tierOf(exercise), conceptsJson(exercise), exerciseIndex, exercise.id ?? null, now,
-          ]);
-        }
-        kept.exercises.add(exerciseId);
+        const exerciseId = exercise.id ? exercises.get(exercise.id) : undefined;
+        if (exerciseId) updateExercise(exerciseId, exercise, { skillId, position: exerciseIndex });
+        else insertExercise(skillId!, exercise, exerciseIndex, { originId: exercise.id, now });
       });
     });
   });
   // Children first: a skill that moved to another unit must not go with its old unit.
-  for (const id of exercises.values()) if (!kept.exercises.has(id)) db.run("DELETE FROM exercises WHERE id = ?", [id]);
-  for (const id of skills.values()) if (!kept.skills.has(id)) db.run("DELETE FROM skills WHERE id = ?", [id]);
-  for (const id of units.values()) if (!kept.units.has(id)) db.run("DELETE FROM units WHERE id = ?", [id]);
+  for (const id of removed.exercises) db.run("DELETE FROM exercises WHERE id = ?", [id]);
+  for (const id of removed.skills) db.run("DELETE FROM skills WHERE id = ?", [id]);
+  for (const id of removed.units) db.run("DELETE FROM units WHERE id = ?", [id]);
   writeLinks(subjectId, subject, written, now);
 }
 
@@ -714,11 +657,7 @@ export function importSubjects(userId: string, subjects: ExportSubject[], folder
           writeSkillSettings(skillId, skill);
           if (skill.id) written.set(skill.id, skillId);
           skill.exercises.forEach((exercise, exerciseIndex) => {
-            const exerciseId = crypto.randomUUID();
-            db.run(
-              "INSERT INTO exercises (id, skill_id, type, prompt, content_json, explanation, tier, concepts_json, position, origin_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-              [exerciseId, skillId, exercise.type, exercise.prompt, contentJson(exercise), exercise.explanation, tierOf(exercise), conceptsJson(exercise), exerciseIndex, exercise.id ?? null, now],
-            );
+            const exerciseId = insertExercise(skillId, exercise, exerciseIndex, { originId: exercise.id, now });
             for (const attempt of exercise.attempts ?? []) {
               db.run(
                 "INSERT INTO attempts (id, user_id, exercise_id, answer_json, is_correct, duration_ms, mastery_after, created_at) VALUES (?, ?, ?, 'null', ?, ?, ?, ?)",

@@ -1,10 +1,16 @@
-import { DEFAULT_UNLOCK_IN_ORDER, DEFAULT_UNLOCK_TIER, isSubjectIcon, isSubjectType, isTier, medalFor, TIERS, type Tier, libraryStates, MAX_NOTES_LENGTH, purgeDate, SUBJECT_COLORS, SUBJECT_ICONS, type ExerciseType, type ItemKind, type SubjectColor, type SubjectIcon, type SubjectType } from "@halolesson/shared";
-import { buildExport, checkImportOptions, HEX_COLOR, importSubjects, list, parseExercise, parseImport, previewImport, record, text, type ParsedImport } from "../dataExport";
+import { AgentError } from "../errors";
+import { DEFAULT_UNLOCK_IN_ORDER, DEFAULT_UNLOCK_TIER, isSubjectIcon, isSubjectType, isTier, medalFor, TIERS, type Tier, libraryStates, MAX_NOTES_LENGTH, purgeDate, SUBJECT_COLORS, SUBJECT_ICONS, type Skill, type ItemKind, type SubjectColor, type SubjectIcon, type SubjectType } from "@halolesson/shared";
+import { addExercises, briefOf, deleteExercises, exerciseBrief, exercisesOf, exerciseScope, findExercises, insertExercise, MAX_EXERCISES_PER_SKILL, patchExercises, toExercise, updateExercise, type ExerciseRow, type ExerciseWrite } from "../exerciseStore";
+import { patchAuthorNotes, storedAuthorNotes, parseAuthorNotes } from "../authorNotes";
+import { list, parseExercise, record, text } from "../exerciseInput";
+import { lintSkill, lintSubject } from "../lint";
+import { finishUpload, readTransferUpload } from "../transfers";
+import { buildExport, checkImportOptions, HEX_COLOR, importSubjects, parseImport, previewImport, type ParsedImport } from "../dataExport";
 import { ankiCardDocument, type AnkiDocumentQueue } from "@halolesson/shared";
 import { AnkiWriteError, authorAnki, type AnkiOp, ankiDecks, ankiLinked, ankiNextCard, ankiStatus, updateReviewKeys } from "../anki";
 import { readUpload } from "../halolessonFile";
 import { db } from "../db";
-import { answerText, contentFields, contentJson, correctAnswerText } from "../exercises";
+import { answerText, correctAnswerText } from "../exercises";
 import { bumpRevision, libraryRevision, notifyLibrary } from "../events";
 import { createFolder, getLibrary, moveItem, restoreItem, setArchived, subjectState, trashItem, updateFolder } from "../library";
 import { checkStatsOptions, getStats } from "../stats";
@@ -15,61 +21,13 @@ import { editCheatsheet, linkSkills, MAX_REGIONS_PER_SUBJECT, ownedGraphSkill, M
 const MAX_SUBJECTS = 500;
 const MAX_UNITS_PER_SUBJECT = MAX_REGIONS_PER_SUBJECT;
 const MAX_SKILLS_PER_UNIT = MAX_SKILLS_PER_REGION;
-// Four tier pools share this.
-const MAX_EXERCISES_PER_SKILL = 400;
 const MAX_REPORTS_PER_USER = 50;
 const REQUEST_ID = /^[a-zA-Z0-9_-]{8,100}$/;
 const REQUEST_TTL_MS = 24 * 60 * 60 * 1000;
 
-// Mapped to HTTP status codes and stable `code`s by the REST and MCP layers.
-export class AgentError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-    readonly code: string,
-    readonly extra: Record<string, unknown> = {},
-  ) {
-    super(message);
-  }
-}
-
 const notFound = (what: string) => new AgentError(`${what} not found`, 404, "NOT_FOUND");
 
-export interface AgentExercise {
-  id: string;
-  tier: Tier;
-  concepts: string[];
-  type: ExerciseType;
-  prompt: string;
-  options?: string[];
-  correctIndex?: number;
-  answers?: string[];
-  items?: string[];
-  pairs?: Array<[string, string]>;
-  blanks?: string[][];
-  explanation: string;
-}
-
-interface ExerciseRow {
-  id: string;
-  type: ExerciseType;
-  prompt: string;
-  content_json: string;
-  explanation: string;
-  tier: number;
-  concepts_json: string;
-}
-
-function toExercise(row: ExerciseRow): AgentExercise {
-  const shared = { id: row.id, tier: TIERS[row.tier] ?? "easy", concepts: JSON.parse(row.concepts_json) as string[] };
-  return { ...shared, type: row.type, prompt: row.prompt, ...contentFields(row.type, row.content_json), explanation: row.explanation };
-}
-
-function exercisesOf(skillId: string): AgentExercise[] {
-  return db.query<ExerciseRow, [string]>("SELECT * FROM exercises WHERE skill_id = ? ORDER BY tier, position, created_at").all(skillId).map(toExercise);
-}
-
-// ---- Reads ----
+export type { StoredExercise as AgentExercise } from "../exerciseStore";
 
 // Folders and subjects in every state. `state` is active, archived or trashed
 // (inherited from folders above); trashed items carry `purgesAt`, the moment
@@ -109,7 +67,27 @@ export function readLibrary(userId: string) {
   };
 }
 
-export function readSubject(userId: string, subjectId: string) {
+function skillFields(skill: Skill) {
+  const { id, title, description, start, locked, tiersCleared, medal, mastery, sessionSize, hearts, cheatsheetUses } = skill;
+  return { id, title, description, start, locked, tiersCleared, medal, mastery, sessionSize, hearts, cheatsheetUses };
+}
+
+function outline(skill: Skill, notes = storedAuthorNotes(skill.id)) {
+  return {
+    ...skillFields(skill),
+    tierCounts: Object.fromEntries(TIERS.map((tier, i) => [tier, skill.tierCounts[i] ?? 0])),
+    missingTiers: TIERS.filter((_, i) => !skill.tierCounts[i]),
+    cheatsheetLength: skill.cheatsheet.length,
+    authorNotes: Object.keys(notes),
+  };
+}
+
+function fullSkill(skill: Skill) {
+  return { ...skillFields(skill), cheatsheet: skill.cheatsheet, authorNotes: storedAuthorNotes(skill.id), exercises: exercisesOf(skill.id) };
+}
+
+function subjectView<T>(userId: string, subjectId: string, project: (skill: Skill) => T) {
+  if (subjectState(userId, subjectId) === "trashed") throw notFound("Subject");
   let detail;
   try {
     detail = getSubject(userId, subjectId);
@@ -125,23 +103,39 @@ export function readSubject(userId: string, subjectId: string) {
       id: unit.id,
       title: unit.title,
       description: unit.description,
-      skills: unit.skills.map((skill) => ({
-        id: skill.id,
-        title: skill.title,
-        description: skill.description,
-        start: skill.start,
-        locked: skill.locked,
-        tiersCleared: skill.tiersCleared,
-        medal: skill.medal,
-        mastery: skill.mastery,
-        sessionSize: skill.sessionSize,
-        hearts: skill.hearts,
-        cheatsheet: skill.cheatsheet,
-        cheatsheetUses: skill.cheatsheetUses,
-        exercises: exercisesOf(skill.id),
-      })),
+      skills: unit.skills.map(skill => project(skill)),
     })),
   };
+}
+
+export function readSubject(userId: string, subjectId: string, options?: { view?: "full" }): ReturnType<typeof subjectView<ReturnType<typeof fullSkill>>>;
+export function readSubject(userId: string, subjectId: string, options: { view: "outline" }): ReturnType<typeof subjectView<ReturnType<typeof outline>>>;
+export function readSubject(userId: string, subjectId: string, options: { view?: unknown }): ReturnType<typeof subjectView>;
+export function readSubject(userId: string, subjectId: string, { view = "full" }: { view?: unknown } = {}) {
+  if (view === "outline") return subjectView(userId, subjectId, outline);
+  if (view === "full") return subjectView(userId, subjectId, fullSkill);
+  throw new AgentError("view must be full or outline", 400, "INVALID");
+}
+
+export function readExercises(userId: string, input: Record<string, unknown>) {
+  return { revision: libraryRevision(userId), ...findExercises(userId, input, input) };
+}
+
+export function readSkill(userId: string, skillId: string, filter: Record<string, unknown> = {}) {
+  const { subjectId, unitId } = ownedGraphSkill(userId, skillId);
+  const page = findExercises(userId, { skillId }, filter);
+  const detail = getSubject(userId, subjectId);
+  const skill = detail.units.find(u => u.id === unitId)?.skills.find(s => s.id === skillId);
+  if (!skill) throw notFound("Skill");
+  const authorNotes = storedAuthorNotes(skillId);
+  const links = detail.links.flatMap(([a, b]) => a === skillId ? [b] : b === skillId ? [a] : []);
+  return { revision: libraryRevision(userId), skill: { ...outline(skill, authorNotes), subjectId, unitId, links,
+    cheatsheet: skill.cheatsheet, authorNotes }, ...page };
+}
+
+export function readLint(userId: string, input: Record<string, unknown>) {
+  const { skill, id } = exerciseScope(input);
+  return skill ? lintSkill(userId, id) : lintSubject(userId, id);
 }
 
 interface ProgressRow {
@@ -174,14 +168,21 @@ export function readExport(userId: string, subjectId?: string) {
   return buildExport(userId, subjectId);
 }
 
-// An import arrives as `file` (export JSON) or `halolesson` (a .halolesson file, base64).
-function importInput(input: Record<string, unknown>): ParsedImport {
+// Preview and commit accept the same three input forms.
+function importInput(userId: string, input: Record<string, unknown>): ParsedImport {
   try {
+    if ([input.uploadId, input.file, input.halolesson].filter(v => v !== undefined).length !== 1) {
+      throw new Error("Provide exactly one of file, halolesson or uploadId");
+    }
+    if (input.uploadId !== undefined) return parseImport(readTransferUpload(userId, requiredId(input.uploadId, "uploadId")));
     if (typeof input.halolesson === "string") return parseImport(readUpload(new Uint8Array(Buffer.from(input.halolesson, "base64"))));
     if (input.file === undefined) throw new Error("Send the export as file (JSON) or halolesson (base64 .halolesson file)");
     return parseImport(input.file);
   } catch (error) {
-    throw new AgentError(error instanceof Error ? error.message : "Invalid file", 400, "INVALID");
+    if (error instanceof AgentError) throw error;
+    const message = error instanceof Error ? error.message : "Invalid file";
+    if (message.endsWith("not found")) throw new AgentError(message, 404, "NOT_FOUND");
+    throw new AgentError(message, 400, "INVALID");
   }
 }
 
@@ -193,14 +194,15 @@ export function readImportPreview(userId: string, body: unknown) {
   } catch (error) {
     throw new AgentError((error as Error).message, 400, "INVALID");
   }
-  return previewImport(userId, importInput(input));
+  return previewImport(userId, importInput(userId, input));
 }
 
 function importFile(userId: string, command: Record<string, unknown>) {
-  const parsed = importInput(command);
+  const parsed = importInput(userId, command);
   const options = checkImportOptions({ choices: command.choices, folderId: command.folderId }, parsed.subjects.length);
   if (options.folderId && !db.query("SELECT 1 FROM folders WHERE id = ? AND user_id = ?").get(options.folderId, userId)) throw notFound("Folder");
   const result = importSubjects(userId, parsed.subjects, parsed.folders, options);
+  if (typeof command.uploadId === "string") finishUpload(userId, command.uploadId);
   return {
     subjectId: null,
     result: { subjectIds: result.subjects.map((subject) => subject.id), updated: result.updated ?? [], skillCount: result.skillCount, exerciseCount: result.exerciseCount },
@@ -427,7 +429,23 @@ function putUnit(userId: string, input: Record<string, unknown>) {
   return { subjectId: moved ? null : subjectId, result: { id: unitId } };
 }
 
-function putSkill(userId: string, input: Record<string, unknown>) {
+function warningsFor(userId: string, skillIds: string[]) {
+  const warnings = skillIds.flatMap(id => lintSkill(userId, id).warnings);
+  return { warnings: warnings.slice(0, 10), warningCount: warnings.length };
+}
+
+function missingFor(id: string) {
+  const filled = new Set(db.query<{ tier: number }, [string]>("SELECT DISTINCT tier FROM exercises WHERE skill_id = ?").all(id).map(row => row.tier));
+  return TIERS.filter((_, i) => !filled.has(i));
+}
+
+function exerciseResult(userId: string, { exercises, skillIds, subjectIds }: ExerciseWrite) {
+  const skills = skillIds.map(id => ({ id, missingTiers: missingFor(id) }));
+  return { subjectId: subjectIds.length === 1 ? subjectIds[0]! : null, result: { exercises, skills, ...warningsFor(userId, skillIds) } };
+}
+
+function putSkill(userId: string, input: Record<string, unknown>, replace: unknown) {
+  if (replace !== undefined && typeof replace !== "boolean") throw new Error("replace must be boolean");
   const id = optionalId(input.id, "skill.id");
   const current = id
     ? db.query<{ unit_id: string; title: string; description: string }, [string, string]>(
@@ -439,6 +457,8 @@ function putSkill(userId: string, input: Record<string, unknown>) {
   const unitId = optionalId(input.unitId, "skill.unitId") ?? current?.unit_id;
   if (!unitId) throw new AgentError("skill.unitId is required for a new skill", 400, "INVALID");
   const { subject_id: subjectId } = ownedUnit(userId, unitId);
+  if (subjectState(userId, subjectId) === "trashed") throw notFound("Unit");
+  if (current && unitId !== current.unit_id && subjectState(userId, ownedUnit(userId, current.unit_id).subject_id) === "trashed") throw notFound("Skill");
   const title = input.title === undefined && current ? current.title : text(input.title, "skill.title", 120, true);
   const description = input.description === undefined && current ? current.description : text(input.description, "skill.description", 500);
   const index = position(input.position);
@@ -468,22 +488,27 @@ function putSkill(userId: string, input: Record<string, unknown>) {
   else db.run("INSERT INTO skills (id, unit_id, title, description, position, created_at) VALUES (?, ?, ?, ?, ?, ?)", [skillId, unitId, title, description, 1e9, now]);
   if (!current || moved || index !== undefined) place("skills", "unit_id", unitId, skillId, index);
 
+  if (input.authorNotes !== undefined) patchAuthorNotes(skillId, parseAuthorNotes(input.authorNotes));
   let exerciseIds = [...existing];
+  let deleted = 0;
   if (exercises) {
-    const kept = new Set(exercises.flatMap((item) => (item.id ? [item.id] : [])));
-    for (const exerciseId of existing) if (!kept.has(exerciseId)) db.run("DELETE FROM exercises WHERE id = ?", [exerciseId]);
-    exerciseIds = exercises.map(({ id: exerciseId, exercise }, exerciseIndex) => {
-      if (exerciseId) {
-        db.run("UPDATE exercises SET type = ?, prompt = ?, content_json = ?, explanation = ?, tier = ?, concepts_json = ?, position = ? WHERE id = ?", [
-          exercise.type, exercise.prompt, contentJson(exercise), exercise.explanation, TIERS.indexOf(exercise.tier ?? "easy"), JSON.stringify(exercise.concepts ?? []), exerciseIndex, exerciseId,
-        ]);
-        return exerciseId;
-      }
-      const newId = crypto.randomUUID();
-      db.run("INSERT INTO exercises (id, skill_id, type, prompt, content_json, explanation, tier, concepts_json, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
-        newId, skillId, exercise.type, exercise.prompt, contentJson(exercise), exercise.explanation, TIERS.indexOf(exercise.tier ?? "easy"), JSON.stringify(exercise.concepts ?? []), exerciseIndex, now,
-      ]);
-      return newId;
+    const ids = exercises.flatMap(item => item.id ? [item.id] : []);
+    const kept = new Set(ids);
+    if (kept.size !== ids.length) throw new Error("Duplicate exercise id");
+    const omitted = [...existing].filter(id => !kept.has(id));
+    deleted = omitted.length;
+    if (deleted && replace !== true) {
+      const wouldDelete = exercisesOf(skillId).filter(ex => !kept.has(ex.id)).slice(0, 50).map(ex => ({
+        ...briefOf(ex), attempts: countOf("SELECT COUNT(*) AS count FROM attempts WHERE exercise_id = ?", ex.id),
+      }));
+      throw new AgentError(`This list would delete ${deleted} exercises and their learner history. Use patchExercises or addExercises for partial edits, or resend with replace: true`,
+        409, "WOULD_DELETE", { wouldDeleteCount: deleted, wouldDelete });
+    }
+    for (const id of omitted) db.run("DELETE FROM exercises WHERE id = ?", [id]);
+    exerciseIds = exercises.map(({ id, exercise }, position) => {
+      if (!id) return insertExercise(skillId, exercise, position, { now });
+      updateExercise(id, exercise, { position });
+      return id;
     });
   }
   if ([input.start, input.sessionSize, input.hearts, input.cheatsheet, input.cheatsheetUses].some((value) => value !== undefined)) {
@@ -493,10 +518,11 @@ function putSkill(userId: string, input: Record<string, unknown>) {
     for (const [linkIndex, other] of list(input.linkTo, "skill.linkTo").entries()) linkSkills(userId, skillId, requiredId(other, `skill.linkTo[${linkIndex}]`));
   }
   const crossSubject = moved && ownedUnit(userId, current.unit_id).subject_id !== subjectId;
-  // Every skill needs all four tiers; tell the agent which are still empty.
-  const filled = new Set(db.query<{ tier: number }, [string]>("SELECT DISTINCT tier FROM exercises WHERE skill_id = ?").all(skillId).map((row) => row.tier));
-  const missingTiers = TIERS.filter((_, index) => !filled.has(index));
-  return { subjectId: crossSubject ? null : subjectId, result: { id: skillId, exerciseIds, missingTiers } };
+  const summary = exercises && {
+    exercises: exercises.map(({ exercise }, i) => exerciseBrief(exerciseIds[i]!, exercise)),
+    deleted, ...warningsFor(userId, [skillId]),
+  };
+  return { subjectId: crossSubject ? null : subjectId, result: { id: skillId, exerciseIds, missingTiers: missingFor(skillId), ...summary } };
 }
 
 function putFolder(userId: string, input: Record<string, unknown>) {
@@ -559,7 +585,10 @@ function applyCommand(userId: string, command: Record<string, unknown>) {
   switch (command.op) {
     case "putSubject": return putSubject(userId, payload("subject"));
     case "putUnit": return putUnit(userId, payload("unit"));
-    case "putSkill": return putSkill(userId, payload("skill"));
+    case "putSkill": return putSkill(userId, payload("skill"), command.replace);
+    case "patchExercises": return exerciseResult(userId, patchExercises(userId, command.exercises));
+    case "addExercises": return exerciseResult(userId, addExercises(userId, requiredId(command.skillId, "skillId"), command.exercises));
+    case "deleteExercises": return exerciseResult(userId, deleteExercises(userId, command.ids));
     case "putFolder": return putFolder(userId, payload("folder"));
     case "moveItem": {
       const parentId = command.parentId === undefined || command.parentId === null ? null : requiredId(command.parentId, "parentId");
@@ -576,7 +605,7 @@ function applyCommand(userId: string, command: Record<string, unknown>) {
     case "linkSkills": return linkResult(linkSkills(userId, requiredId(command.a, "a"), requiredId(command.b, "b")));
     case "unlinkSkills": return linkResult(unlinkSkills(userId, requiredId(command.a, "a"), requiredId(command.b, "b")));
     default:
-      throw new AgentError("command.op must be one of putSubject, putUnit, putSkill, putFolder, moveItem, archiveItem, trashItem, restoreItem, deleteSubject, deleteUnit, deleteSkill, editCheatsheet, linkSkills, unlinkSkills, importFile", 400, "UNKNOWN_OP");
+      throw new AgentError("command.op must be one of putSubject, putUnit, putSkill, patchExercises, addExercises, deleteExercises, putFolder, moveItem, archiveItem, trashItem, restoreItem, deleteSubject, deleteUnit, deleteSkill, editCheatsheet, linkSkills, unlinkSkills, importFile", 400, "UNKNOWN_OP");
   }
 }
 
@@ -585,6 +614,7 @@ export interface CommitResponse {
   op: string;
   result: Record<string, unknown>;
   replayed?: true;
+  dryRun?: true;
 }
 
 function hashBody(value: unknown): string {
@@ -643,8 +673,11 @@ export function commit(userId: string, body: unknown): CommitResponse {
   } catch (error) {
     throw new AgentError(error instanceof Error ? error.message : "Invalid body", 400, "INVALID");
   }
-  const cache = requestCache<CommitResponse>(userId, input.requestId, { expectedRevision: input.expectedRevision ?? null, command });
-  if ("replay" in cache) return cache.replay;
+  if (input.dryRun !== undefined && typeof input.dryRun !== "boolean") throw new AgentError("dryRun must be boolean", 400, "INVALID");
+  // Throw through SQLite’s transaction wrapper so even nested imports roll back.
+  const rollback = Symbol("Preview complete");
+  const cache = input.dryRun ? null : requestCache<CommitResponse>(userId, input.requestId, { expectedRevision: input.expectedRevision ?? null, command });
+  if (cache && "replay" in cache) return cache.replay;
 
   let response!: CommitResponse;
   let subjectId: string | null = null;
@@ -655,11 +688,16 @@ export function commit(userId: string, body: unknown): CommitResponse {
         throw new AgentError(`The library changed (revision ${revision}, you expected ${String(input.expectedRevision)}). Reread and reconcile`, 409, "REVISION_CONFLICT", { revision });
       }
       const applied = applyCommand(userId, command);
+      if (!cache) {
+        response = { revision, dryRun: true, op: String(command.op), result: applied.result };
+        throw rollback;
+      }
       subjectId = applied.subjectId;
       response = { revision: bumpRevision(userId, subjectId), op: String(command.op), result: applied.result };
       cache.save(response);
     })();
   } catch (error) {
+    if (error === rollback) return response;
     if (error instanceof AgentError) throw error;
     // Validation helpers shared with import throw plain Errors.
     const message = error instanceof Error ? error.message : "Invalid command";
