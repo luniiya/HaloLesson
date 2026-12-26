@@ -48,7 +48,7 @@ describe("putSubject", () => {
 
   test("rejects bad colors and missing names", () => {
     const user = makeUser();
-    expectAgentError(() => put(user.id, { op: "putSubject", subject: { name: "A", color: "pink" } }), 400, "INVALID");
+    expectAgentError(() => put(user.id, { op: "putSubject", subject: { name: "A", color: "chartreuse" } }), 400, "INVALID");
     expectAgentError(() => put(user.id, { op: "putSubject", subject: { name: "A", gradientEnd: "red" } }), 400, "INVALID");
     expectAgentError(() => put(user.id, { op: "putSubject", subject: {} }), 400, "INVALID");
   });
@@ -227,6 +227,17 @@ describe("library organisation", () => {
     expectAgentError(() => put(user.id, { op: "moveItem", kind: "folder", id: outer, parentId: inner }), 400, "INVALID");
     expectAgentError(() => put(user.id, { op: "putSubject", subject: { name: "C", icon: "nope" } }), 400, "INVALID");
     expectAgentError(() => put(user.id, { op: "putSubject", subject: { name: "C", folderId: "missing" } }), 404, "NOT_FOUND");
+  });
+
+  test("a folder's icon can be set, read back and reset through the agent interface", () => {
+    const user = makeUser();
+    const id = put(user.id, { op: "putFolder", folder: { name: "Langs", icon: "language" } }).result.id as string;
+    expect(readLibrary(user.id).folders.find((folder) => folder.id === id)!.icon).toBe("language");
+    put(user.id, { op: "putFolder", folder: { id, name: "Langs 2" } });
+    expect(readLibrary(user.id).folders.find((folder) => folder.id === id)!.icon).toBe("language");
+    put(user.id, { op: "putFolder", folder: { id, icon: null } });
+    expect(readLibrary(user.id).folders.find((folder) => folder.id === id)!.icon).toBeNull();
+    expectAgentError(() => put(user.id, { op: "putFolder", folder: { id, icon: "nope" } }), 400, "INVALID");
   });
 
   test("archive and trash are inherited by what is inside a folder", () => {

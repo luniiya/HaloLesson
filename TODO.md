@@ -65,3 +65,7 @@ Every item below needs BOTH the web UI and the agent interface (REST commit ops 
 - [x] Implement AI-assisted lesson generation and import
 - [ ] Add adaptive practice selection based on recency and performance
 - [ ] Tune mastery and three-star progression using real practice behavior
+
+## Later (not priority)
+
+- [ ] Main menu: open folders are still closed after switching tab/page and coming back. They are saved in localStorage and the `?open=` URL param, but navigating back through the sidebar loses them (the sidebar link to `/` has no `?open=`, and something resets the saved set). Find why and make them stay open.

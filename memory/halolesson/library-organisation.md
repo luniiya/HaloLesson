@@ -34,3 +34,6 @@ type: decision
 *(2026-11-06, correction)* User did NOT want a segmented toggle: wants ONE button that flips between view and edit. Built: single button showing the current mode (Viewing / Editing), blue while editing.
 
 *(2026-11-07)* Header layout: Add button must never wrap the title or shift the canvas. Built: Add is absolutely positioned against the mode button: left of it when the header is wide (container query), below it right-aligned otherwise.
+
+*(as of 2026-11-07)* Folders now have an `icon` (nullable subject icon id; null = plain folder glyph). Column `folders.icon`, `createFolder/updateFolder` take it, REST `/api/folders`, agent `putFolder` (`icon`), `readLibrary`, export/import (`ExportFolder.icon`, optional) all carry it. Web: `FolderLookFields` (swatches + custom color + `IconPicker` with a "Folder" plain card) is shared by `CreateFolderDialog` (replaces the ConfirmDialog for New folder) and the folder editor; `folderIconFor` picks the glyph.
+- Several folders can be open at once now: `?open=` is an unordered set (layoutOrbit fans every open folder at any depth, returns `opened`); new items go to the folder opened last. Header has ONE toggle button "Open all" / "Close all" (right of the Viewing/Editing button).

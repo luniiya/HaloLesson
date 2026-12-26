@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import UnlockInOrderToggle from "./UnlockInOrderToggle";
 import { Link } from "react-router";
-import { IconArchive, IconArrowRight, IconFolderOpen, IconTrash, IconX } from "@tabler/icons-react";
-import { SUBJECT_COLORS, libraryStates, type Folder, type Library, type Subject, type SubjectColor, type SubjectIcon, type Tier } from "@halolesson/shared";
+import { IconArchive, IconArrowRight, IconFolderOpen, IconNotes, IconPalette, IconRoute, IconTrash, IconX, type Icon } from "@tabler/icons-react";
+import { libraryStates, type Folder, type Library, type Subject, type SubjectColor, type SubjectIcon, type Tier } from "@halolesson/shared";
 import { entryParent, folderPath, libraryApi, type Entry } from "$lib/library";
 import Button from "./Button";
+import ColorSwatches, { subjectSwatches } from "./ColorSwatches";
+import FolderLookFields from "./FolderLookFields";
 import IconPicker from "./IconPicker";
 import { defaultGradients } from "./CreateSubjectForm";
 
@@ -97,7 +99,7 @@ function SubjectFields({ subject, onSave }: { subject: Subject; onSave: (fields:
   const [icon, setIcon] = useState<SubjectIcon | null>(subject.icon);
   const [unlockInOrder, setUnlockInOrder] = useState(subject.unlockInOrder);
   const [unlockTier, setUnlockTier] = useState<Tier>(subject.unlockTier);
-  const tabs: Array<[SubjectTab, string]> = [["details", "Details"], ["look", "Look"], ...(subject.type === "subject" ? [["progression", "Progression"] as [SubjectTab, string]] : [])];
+  const tabs: Array<[SubjectTab, string, Icon]> = [["details", "Details", IconNotes], ["look", "Look", IconPalette], ...(subject.type === "subject" ? [["progression", "Progression", IconRoute] as [SubjectTab, string, Icon]] : [])];
 
   function chooseColor(option: SubjectColor) {
     setColor(option);
@@ -112,9 +114,9 @@ function SubjectFields({ subject, onSave }: { subject: Subject; onSave: (fields:
       onInvalidCapture={() => setTab("details")}
       onSubmit={(event) => { event.preventDefault(); onSave({ name, description, color, gradientStart, gradientEnd, icon, ...(subject.type === "subject" ? { unlockInOrder, unlockTier } : {}) }); }}
     >
-      <div className="settings-tabs" role="tablist" aria-label="Subject settings">
-        {tabs.map(([id, label]) => (
-          <button key={id} type="button" role="tab" id={`subject-tab-${id}`} aria-selected={tab === id} aria-controls={`subject-panel-${id}`} className="settings-tab" onClick={() => setTab(id)}>{label}</button>
+      <div className="dialog-tabs" role="tablist" aria-label="Subject settings">
+        {tabs.map(([id, label, Symbol]) => (
+          <button key={id} type="button" role="tab" id={`subject-tab-${id}`} aria-selected={tab === id} aria-controls={`subject-panel-${id}`} className="dialog-tab" onClick={() => setTab(id)}><Symbol size={18} stroke={2.4} aria-hidden="true" />{label}</button>
         ))}
       </div>
 
@@ -126,14 +128,7 @@ function SubjectFields({ subject, onSave }: { subject: Subject; onSave: (fields:
       <div role="tabpanel" id="subject-panel-look" aria-labelledby="subject-tab-look" hidden={tab !== "look"} className="grid gap-4 sm:grid-cols-2">
         <fieldset>
           <legend className="mb-2 text-sm font-extrabold text-wolf">Color</legend>
-          <div className="flex flex-wrap gap-3">
-            {SUBJECT_COLORS.map((option) => (
-              <label key={option} className={`color-option color-${option} relative ${color === option ? "color-option-selected" : ""}`} title={option}>
-                <input type="radio" name={`color-${subject.id}`} checked={color === option} onChange={() => chooseColor(option)} className="absolute inset-0 z-10 m-0 size-full cursor-pointer opacity-0" />
-                <span className="sr-only">{option}</span>
-              </label>
-            ))}
-          </div>
+          <ColorSwatches options={subjectSwatches} value={color} onChange={(value) => chooseColor(value as SubjectColor)} name={`color-${subject.id}`} />
         </fieldset>
         {subject.type === "subject" && <fieldset>
           <legend className="mb-2 text-sm font-extrabold text-wolf">Skill path gradient</legend>
@@ -157,14 +152,15 @@ function SubjectFields({ subject, onSave }: { subject: Subject; onSave: (fields:
   );
 }
 
-function FolderFields({ folder, onSave }: { folder: Folder; onSave: (fields: { name: string; color: string }) => void }) {
+function FolderFields({ folder, onSave }: { folder: Folder; onSave: (fields: { name: string; color: string; icon: SubjectIcon | null }) => void }) {
   const [name, setName] = useState(folder.name);
   const [color, setColor] = useState(folder.color);
+  const [icon, setIcon] = useState<SubjectIcon | null>(folder.icon);
   return (
-    <form className="mt-5 flex flex-wrap items-end gap-4" onSubmit={(event) => { event.preventDefault(); onSave({ name, color }); }}>
-      <label className="form-label min-w-48 flex-1">Name<input className="form-input" value={name} onChange={(event) => setName(event.target.value)} maxLength={80} required /></label>
-      <label className="gradient-control">Color<input type="color" value={color} onChange={(event) => setColor(event.target.value)} aria-label="Folder color" /></label>
-      <Button type="submit">Save changes</Button>
+    <form className="mt-5 flex flex-col gap-4" onSubmit={(event) => { event.preventDefault(); onSave({ name, color, icon }); }}>
+      <label className="form-label">Name<input className="form-input" value={name} onChange={(event) => setName(event.target.value)} maxLength={80} required /></label>
+      <FolderLookFields name={name} color={color} onColor={setColor} icon={icon} onIcon={setIcon} group={`folder-color-${folder.id}`} />
+      <div className="flex justify-end"><Button type="submit">Save changes</Button></div>
     </form>
   );
 }

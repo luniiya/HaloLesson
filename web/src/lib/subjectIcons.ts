@@ -1,5 +1,6 @@
 import type { Icon } from "@tabler/icons-react";
 import {
+  IconFolder,
   IconAbc,
   IconApple,
   IconAtom,
@@ -325,4 +326,9 @@ export function autoIcon(name: string, description?: string): SubjectIcon {
 
 export function iconFor(subject: Pick<Subject, "icon" | "name"> & { description?: string }): Icon {
   return subjectIcons[subject.icon ?? autoIcon(subject.name, subject.description)];
+}
+
+// A folder wears its own icon, or the plain folder glyph when it has none.
+export function folderIconFor(folder: { icon: SubjectIcon | null }): Icon {
+  return folder.icon ? subjectIcons[folder.icon] : IconFolder;
 }

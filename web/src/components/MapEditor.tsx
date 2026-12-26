@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { IconLink, IconPlus, IconTrash, IconX } from "@tabler/icons-react";
-import { MAX_HEARTS, MAX_SESSION_SIZE, START_NODE, TIER_LABELS, TIERS, type Skill, type SubjectDetail } from "@halolesson/shared";
+import { cheatsheetUsesFor, MAX_HEARTS, MAX_SESSION_SIZE, START_NODE, TIER_LABELS, TIERS, type Skill, type SubjectDetail } from "@halolesson/shared";
 import { api } from "$lib/api";
 import Button from "./Button";
+import CheatsheetField from "./CheatsheetField";
 import { regionColors } from "./SkillMap";
 
 type MapWrite = { id?: string; detail: SubjectDetail };
@@ -180,7 +181,10 @@ function SkillEditor({ detail, skill, linkMode, onLinkMode, onClose, run }: {
       <div className="grid grid-cols-2 gap-3">
         <SettingInput label="Questions per session" value={skill.sessionSize} max={MAX_SESSION_SIZE} onSave={(sessionSize) => void patch({ sessionSize })} />
         <SettingInput label="Hearts" value={skill.hearts} max={MAX_HEARTS} onSave={(hearts) => void patch({ hearts })} />
+        <SettingInput label="Cheatsheet uses" value={skill.cheatsheetUses} min={0} max={MAX_SESSION_SIZE} placeholder={String(cheatsheetUsesFor(skill.sessionSize, null))} onSave={(cheatsheetUses) => void patch({ cheatsheetUses })} />
       </div>
+      <p className="-mt-1 text-xs font-semibold leading-5 text-wolf">Cheatsheet uses: how often it can be opened per session. Empty is one per 3 questions.</p>
+      <CheatsheetField value={skill.cheatsheet} onSave={async (cheatsheet) => { await patch({ cheatsheet }); }} />
       <p className="-mt-1 text-xs font-semibold leading-5 text-wolf">Exercises per tier: {TIERS.map((tier, index) => `${TIER_LABELS[tier]} ${skill.tierCounts[index]}`).join(" · ")}</p>
 
       <div>
@@ -251,21 +255,26 @@ function FlagEditor({ detail, linkMode, onLinkMode, onClose, run }: {
   );
 }
 
-// A whole-number skill setting, saved when the field loses focus.
-function SettingInput({ label, value, max, onSave }: { label: string; value: number; max: number; onSave: (value: number) => void }) {
+// A whole-number skill setting, saved when the field loses focus. A null value
+// (the default) shows as an empty field with the default as its placeholder;
+// emptying the field puts it back to null.
+function SettingInput({ label, value, min = 1, max, placeholder, onSave }: { label: string; value: number | null; min?: number; max: number; placeholder?: string; onSave: (value: any) => void }) {
   return (
     <label className="form-label">{label}
       <input
         type="number"
         className="form-input py-2"
-        min={1}
+        min={min}
         max={max}
-        defaultValue={value}
-        key={value}
+        defaultValue={value ?? ""}
+        placeholder={placeholder}
+        key={value ?? "default"}
         onBlur={(event) => {
+          if (event.target.value === "" && value === null) return;
+          if (event.target.value === "" && placeholder !== undefined) { onSave(null); return; }
           const next = Number(event.target.value);
-          if (Number.isInteger(next) && next >= 1 && next <= max && next !== value) onSave(next);
-          else event.target.value = String(value);
+          if (Number.isInteger(next) && next >= min && next <= max && next !== value) onSave(next);
+          else event.target.value = value === null ? "" : String(value);
         }}
         onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
       />

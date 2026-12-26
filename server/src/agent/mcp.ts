@@ -1,4 +1,4 @@
-import { APP_VERSION, BLANK, DEFAULT_HEARTS, EXERCISE_TYPES, DEFAULT_SESSION_SIZE, LEVEL_LABELS, MAX_CONCEPTS, MAX_HEARTS, MAX_SESSION_SIZE, TIERS, MAX_LEVEL, MAX_NOTES_LENGTH, SUBJECT_ICONS } from "@halolesson/shared";
+import { APP_VERSION, SUBJECT_COLORS, BLANK, DEFAULT_HEARTS, EXERCISE_TYPES, DEFAULT_SESSION_SIZE, LEVEL_LABELS, MAX_CHEATSHEET_LENGTH, MAX_CONCEPTS, MAX_HEARTS, MAX_SESSION_SIZE, TIERS, MAX_LEVEL, MAX_NOTES_LENGTH, SUBJECT_ICONS } from "@halolesson/shared";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -12,14 +12,14 @@ const exerciseSchema = {
     tier: { type: "string", enum: [...TIERS], description: "Which tier's pool it belongs to (default easy). Each tier needs its own exercises" },
     concepts: { type: "array", items: { type: "string" }, description: `Up to ${MAX_CONCEPTS} short tags for what it tests ("chain rule", "sign error"). Reuse the same tags across exercises: wrong answers count against them` },
     type: { type: "string", enum: [...EXERCISE_TYPES] },
-    prompt: { type: "string", description: "Math in LaTeX between $...$ (inline) or $$...$$ (display); options and explanation render it too" },
+    prompt: { type: "string", description: "Markdown: math in LaTeX between $...$ (inline) or $$...$$ (display), `inline code`, and fenced code blocks with a language (```python) for syntax highlighting. Options, answers and explanation render math and inline code too; the explanation also takes code blocks. fill_blanks prompts: inline only" },
     options: { type: "array", items: { type: "string" }, description: "multiple_choice: 2 or more options" },
     correctIndex: { type: "integer", description: "multiple_choice: index of the right option" },
     answers: { type: "array", items: { type: "string" }, description: "free_text: every accepted answer (case and spacing ignored)" },
     items: { type: "array", items: { type: "string" }, description: "order: 2 or more items in the right order; the learner sees them shuffled" },
     pairs: { type: "array", items: { type: "array", items: { type: "string" }, minItems: 2, maxItems: 2 }, description: "match: 2 or more [left, right] pairs, left items all different; the right column is shuffled" },
     blanks: { type: "array", items: { type: "array", items: { type: "string" } }, description: `fill_blanks: for each ${BLANK} in the prompt, in order, every accepted answer` },
-    explanation: { type: "string", description: "Why the answer is right; shown after answering" },
+    explanation: { type: "string", description: "Why the answer is right; shown after answering. Markdown like the prompt" },
   },
   required: ["type", "prompt"],
 };
@@ -82,7 +82,7 @@ const tools = [
             type: { type: "string", enum: ["subject", "tracker"], description: "Only when creating; default subject. Can't change later" },
             name: { type: "string", description: "Max 80 characters" },
             description: { type: "string", description: "Max 500 characters" },
-            color: { type: "string", enum: ["green", "blue", "purple", "orange", "red"] },
+            color: { type: "string", enum: [...SUBJECT_COLORS] },
             gradientStart: { type: "string", description: "Hex color like #58cc02" },
             gradientEnd: { type: "string", description: "Hex color like #1cb0f6" },
             icon: { type: ["string", "null"], enum: [...SUBJECT_ICONS, null], description: "Icon on the subject's circle; null for the default" },
@@ -141,6 +141,8 @@ const tools = [
             linkTo: { type: "array", items: { type: "string" }, description: "Skill ids of the same subject to link to. Links have no direction" },
             sessionSize: { type: "integer", minimum: 1, maximum: MAX_SESSION_SIZE, description: `Questions per practice session (default ${DEFAULT_SESSION_SIZE})` },
             hearts: { type: "integer", minimum: 1, maximum: MAX_HEARTS, description: `Wrong answers allowed per session (default ${DEFAULT_HEARTS})` },
+            cheatsheet: { type: "string", description: `Markdown (with LaTeX math) the learner can open during practice, max ${MAX_CHEATSHEET_LENGTH} characters. Only write it when the user asks for one, and only what they asked to put in it. It replaces the current text: read the skill with hl_get_subject first and keep what is there. "" clears it` },
+            cheatsheetUses: { type: ["integer", "null"], minimum: 0, maximum: MAX_SESSION_SIZE, description: "Times per session the cheatsheet can be opened (0 = never, null = default: one per 3 questions, rounded up)" },
             exercises: { type: "array", items: exerciseSchema, description: "Up to 400, across the four tiers" },
           },
         },
@@ -148,6 +150,23 @@ const tools = [
       required: ["skill"],
     },
     command: (args: Record<string, unknown>) => ({ op: "putSkill", skill: args.skill }),
+  },
+  {
+    name: "hl_edit_cheatsheet",
+    description: "Edit a skill's cheatsheet in place, like a file edit, without resending it. Give append (text added at the end, as a new section) OR find + replace (swap exact text; find must match once, or set replaceAll; empty replace deletes). Only do it when the user asks, with what they asked for. Read the skill (hl_get_subject) for the current text first. To write the whole sheet at once use hl_put_skill's cheatsheet.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...writeOptions,
+        skillId: { type: "string" },
+        append: { type: "string", description: "Markdown (with LaTeX math) added to the end after a blank line" },
+        find: { type: "string", description: "Exact current text to change; must occur exactly once unless replaceAll" },
+        replace: { type: "string", description: "What find becomes; \"\" deletes it" },
+        replaceAll: { type: "boolean", description: "Replace every occurrence of find" },
+      },
+      required: ["skillId"],
+    },
+    command: (args: Record<string, unknown>) => ({ op: "editCheatsheet", skillId: args.skillId, append: args.append, find: args.find, replace: args.replace, replaceAll: args.replaceAll }),
   },
   {
     name: "hl_link_skills",
@@ -177,6 +196,7 @@ const tools = [
             id: { type: "string" },
             name: { type: "string", description: "Max 80 characters" },
             color: { type: "string", description: "Hex color like #7c5cff" },
+            icon: { type: ["string", "null"], enum: [...SUBJECT_ICONS, null], description: "Icon id; null: the plain folder glyph" },
             parentId: { type: ["string", "null"] },
             position: { type: "integer" },
           },

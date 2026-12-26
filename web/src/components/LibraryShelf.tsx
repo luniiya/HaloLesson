@@ -3,7 +3,7 @@ import { IconArrowBackUp, IconFolder } from "@tabler/icons-react";
 import type { ItemState, Library } from "@halolesson/shared";
 import { TRASH_RETENTION_DAYS } from "@halolesson/shared";
 import { daysUntilPurge, libraryApi, topEntries } from "$lib/library";
-import { iconFor } from "$lib/subjectIcons";
+import { folderIconFor, iconFor } from "$lib/subjectIcons";
 import Button from "./Button";
 import { folderColors, subjectColors } from "./SubjectNode";
 
@@ -35,7 +35,7 @@ export default function LibraryShelf({ library, view, onChanged }: { library: Li
       <ul className="flex flex-col gap-3">
         {entries.map((entry) => {
           const { color, dark } = entry.kind === "folder" ? folderColors(entry.item) : subjectColors(entry.item);
-          const Symbol = entry.kind === "folder" ? IconFolder : iconFor(entry.item);
+          const Symbol = entry.kind === "folder" ? folderIconFor(entry.item) : iconFor(entry.item);
           const left = view === "trashed" && entry.item.deletedAt ? daysUntilPurge(entry.item.deletedAt) : null;
           return (
             <li key={entry.item.id} className="flex items-center gap-3 rounded-2xl border-2 border-swan bg-surface p-3 shadow-[0_3px_0_var(--color-swan)] sm:p-4">

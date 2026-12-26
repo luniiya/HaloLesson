@@ -4,6 +4,7 @@ import {
   DEFAULT_HEARTS,
   EXERCISE_TYPES,
   DEFAULT_SESSION_SIZE,
+  MAX_CHEATSHEET_LENGTH,
   MAX_HEARTS,
   MAX_SESSION_SIZE,
   isLevel,
@@ -168,6 +169,8 @@ function exportSubject(userId: string, row: SubjectRow, includeProgress: boolean
           ...(linksOf.has(skill.id) ? { links: linksOf.get(skill.id) } : {}),
           sessionSize: skill.sessionSize,
           hearts: skill.hearts,
+          ...(skill.cheatsheet ? { cheatsheet: skill.cheatsheet } : {}),
+          ...(skill.cheatsheetUses !== null ? { cheatsheetUses: skill.cheatsheetUses } : {}),
           exercises: db
             .query<ExerciseRow, [string]>("SELECT * FROM exercises WHERE skill_id = ? ORDER BY position, created_at")
             .all(skill.id)
@@ -231,6 +234,7 @@ export function buildExport(userId: string, subjectId?: string): ExportFile {
   const folders: ExportFolder[] = ordered.map((folder) => ({
     name: folder.name,
     color: folder.color,
+    icon: folder.icon,
     parent: folder.parentId === null ? null : index.get(folder.parentId)!,
     position: folder.position,
     archivedAt: folder.archivedAt,
@@ -391,7 +395,9 @@ const tierOf = (exercise: ExportExercise) => tierIndex(exercise.tier);
 const conceptsJson = (exercise: ExportExercise) => JSON.stringify(exercise.concepts ?? []);
 
 function writeSkillSettings(skillId: string, skill: ExportSkill): void {
-  db.run("UPDATE skills SET session_size = ?, hearts = ? WHERE id = ?", [skill.sessionSize ?? DEFAULT_SESSION_SIZE, skill.hearts ?? DEFAULT_HEARTS, skillId]);
+  db.run("UPDATE skills SET session_size = ?, hearts = ?, cheatsheet_uses = ? WHERE id = ?", [skill.sessionSize ?? DEFAULT_SESSION_SIZE, skill.hearts ?? DEFAULT_HEARTS, skill.cheatsheetUses ?? null, skillId]);
+  // A file without a cheatsheet (a shared copy) leaves the one you already have alone.
+  if (skill.cheatsheet !== undefined) db.run("UPDATE skills SET cheatsheet = ? WHERE id = ?", [skill.cheatsheet, skillId]);
 }
 
 const date = (value: unknown) => (typeof value === "string" && !Number.isNaN(Date.parse(value)) ? value : null);
@@ -410,6 +416,7 @@ function parseFolder(value: unknown, index: number): ExportFolder {
   return {
     name: text(input.name, `${where} name`, 80, true),
     color: typeof input.color === "string" && HEX_COLOR.test(input.color) ? input.color : "#7c5cff",
+    icon: isSubjectIcon(input.icon) ? input.icon : null,
     parent: folderRef(input.parent, index, where),
     position: position(input.position, index),
     archivedAt: date(input.archivedAt),
@@ -456,6 +463,8 @@ function parseSubject(value: unknown, where: string, folderCount = 0, index = 0)
             links: Array.isArray(skill.links) ? skill.links.flatMap((link) => fileId(link) ?? []).slice(0, MAX_LINKS_PER_SKILL) : [],
             sessionSize: setting(skill.sessionSize, MAX_SESSION_SIZE),
             hearts: setting(skill.hearts, MAX_HEARTS),
+            cheatsheet: typeof skill.cheatsheet === "string" ? skill.cheatsheet.slice(0, MAX_CHEATSHEET_LENGTH) : undefined,
+            cheatsheetUses: typeof skill.cheatsheetUses === "number" && Number.isInteger(skill.cheatsheetUses) && skill.cheatsheetUses >= 0 && skill.cheatsheetUses <= MAX_SESSION_SIZE ? skill.cheatsheetUses : undefined,
             exercises: list(skill.exercises, `${skillWhere} exercises`).map((exercise, index) => ({
               id: fileId((exercise as Record<string, unknown>).id),
               ...parseExercise(exercise, `${skillWhere} exercise ${index + 1}`),
@@ -665,8 +674,8 @@ export function importSubjects(userId: string, subjects: ExportSubject[], folder
       const folderId = crypto.randomUUID();
       folderIds.set(index, folderId);
       db.run(
-        "INSERT INTO folders (id, user_id, parent_id, name, color, position, archived_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        [folderId, userId, folder.parent === null ? destination : folderIds.get(folder.parent)!, folder.name, folder.color, folder.parent === null ? offset + folder.position : folder.position, folder.archivedAt, now, now],
+        "INSERT INTO folders (id, user_id, parent_id, name, color, icon, position, archived_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [folderId, userId, folder.parent === null ? destination : folderIds.get(folder.parent)!, folder.name, folder.color, folder.icon ?? null, folder.parent === null ? offset + folder.position : folder.position, folder.archivedAt, now, now],
       );
     });
     plan.forEach((step, subjectIndex) => {

@@ -44,6 +44,20 @@ describe("MCP endpoint", () => {
     expect(readLibrary(user.id).subjects).toHaveLength(1);
   });
 
+  test("hl_edit_cheatsheet appends and replaces in place", async () => {
+    const user = makeUser();
+    const { secret } = createAgentToken(user.id, "mcp");
+    const subject = await callTool(secret, "hl_put_subject", { subject: { name: "Math" } });
+    const unit = await callTool(secret, "hl_put_unit", { unit: { subjectId: subject.data.result.id, title: "Rules" } });
+    const skill = await callTool(secret, "hl_put_skill", { skill: { unitId: unit.data.result.id, title: "Quotient", cheatsheet: "one" } });
+    const skillId = skill.data.result.id;
+    expect((await callTool(secret, "hl_edit_cheatsheet", { skillId, append: "two" })).isError).toBe(false);
+    expect((await callTool(secret, "hl_edit_cheatsheet", { skillId, find: "one", replace: "1" })).isError).toBe(false);
+    const read = await callTool(secret, "hl_get_subject", { subjectId: subject.data.result.id });
+    expect(read.data.units[0].skills[0].cheatsheet).toBe("1\n\ntwo");
+    expect(await callTool(secret, "hl_edit_cheatsheet", { skillId, find: "nope", replace: "x" })).toMatchObject({ isError: true, data: { code: "INVALID" } });
+  });
+
   test("errors come back as tool errors with a code", async () => {
     const { secret } = createAgentToken(makeUser().id, "mcp");
     const missing = await callTool(secret, "hl_get_subject", { subjectId: "nope" });

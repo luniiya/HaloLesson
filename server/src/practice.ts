@@ -1,4 +1,4 @@
-import { isTier, medalFor, TIER_LABELS, TIERS, type AttemptResult, type ExerciseType, type PracticeExercise, type PracticeSession, type SessionStatus } from "@halolesson/shared";
+import { cheatsheetUsesFor, isTier, medalFor, TIER_LABELS, TIERS, type AttemptResult, type CheatsheetOpening, type ExerciseType, type PracticeExercise, type PracticeSession, type SessionStatus } from "@halolesson/shared";
 import { db } from "./db";
 import { checkAnswer, practiceFields } from "./exercises";
 import { pickExercises } from "./recommender";
@@ -18,6 +18,8 @@ interface SkillRow {
   subject_name: string;
   session_size: number;
   hearts: number;
+  cheatsheet: string;
+  cheatsheet_uses: number | null;
 }
 
 interface ExerciseRow {
@@ -36,6 +38,9 @@ interface SessionRow {
   tier: number;
   hearts: number;
   hearts_left: number;
+  cheat_uses: number;
+  cheat_left: number;
+  cheat_exercise: string | null;
   queue_json: string;
   total: number;
   done: number;
@@ -54,7 +59,7 @@ interface ProgressRow {
 
 function ownedSkill(userId: string, skillId: string): SkillRow {
   const skill = db.query<SkillRow, [string, string]>(`
-    SELECT skills.id, skills.title, skills.session_size, skills.hearts, subjects.id AS subject_id, subjects.name AS subject_name
+    SELECT skills.id, skills.title, skills.session_size, skills.hearts, skills.cheatsheet, skills.cheatsheet_uses, subjects.id AS subject_id, subjects.name AS subject_name
     FROM skills JOIN units ON units.id = skills.unit_id JOIN subjects ON subjects.id = units.subject_id
     WHERE skills.id = ? AND subjects.user_id = ?
   `).get(skillId, userId);
@@ -85,6 +90,8 @@ function toSession(row: SessionRow, skill: SkillRow): PracticeSession {
     tier: TIERS[row.tier] ?? "easy",
     hearts: row.hearts,
     heartsLeft: row.hearts_left,
+    cheatsheetUses: row.cheat_uses,
+    cheatsheetLeft: row.cheat_left,
     status: row.status,
     // Exercises deleted mid-session drop out of the queue.
     queue: queue.flatMap((id) => (rows.has(id) ? [toPracticeExercise(rows.get(id)!, row.id)] : [])),
@@ -108,13 +115,15 @@ export function startSession(userId: string, skillId: string, tierInput?: unknow
   const queue = pickExercises(userId, skillId, tier, skill.session_size);
   if (!queue.length) throw new Error(`${TIER_LABELS[TIERS[tier]!]} has no exercises yet. Ask an agent to write some`);
 
+  // The cheatsheet allowance is fixed when the session starts; a skill without a cheatsheet gets none.
+  const cheatUses = skill.cheatsheet.trim() ? cheatsheetUsesFor(skill.session_size, skill.cheatsheet_uses) : 0;
   const now = new Date().toISOString();
   const id = crypto.randomUUID();
   db.transaction(() => {
     db.run("UPDATE practice_sessions SET status = 'quit', ended_at = ? WHERE user_id = ? AND skill_id = ? AND status = 'active'", [now, userId, skillId]);
     db.run(
-      "INSERT INTO practice_sessions (id, user_id, skill_id, tier, hearts, hearts_left, queue_json, total, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      [id, userId, skillId, tier, skill.hearts, skill.hearts, JSON.stringify(queue), queue.length, now],
+      "INSERT INTO practice_sessions (id, user_id, skill_id, tier, hearts, hearts_left, cheat_uses, cheat_left, queue_json, total, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      [id, userId, skillId, tier, skill.hearts, skill.hearts, cheatUses, cheatUses, JSON.stringify(queue), queue.length, now],
     );
   })();
   return getSession(userId, id);
@@ -129,6 +138,22 @@ function ownedSession(userId: string, sessionId: string): SessionRow {
 export function getSession(userId: string, sessionId: string): PracticeSession {
   const row = ownedSession(userId, sessionId);
   return toSession(row, ownedSkill(userId, row.skill_id));
+}
+
+// Opens the cheatsheet on the current question. That costs one opening, unless
+// it was already opened on this question (reading it again is free).
+export function openCheatsheet(userId: string, sessionId: string): CheatsheetOpening {
+  const row = ownedSession(userId, sessionId);
+  if (row.status !== "active") throw new Error("This session is over");
+  const { cheatsheet } = ownedSkill(userId, row.skill_id);
+  if (!row.cheat_uses || !cheatsheet.trim()) throw new Error("This session has no cheatsheet");
+  const current = (JSON.parse(row.queue_json) as string[])[0] ?? null;
+  // The same question counts again after a wrong answer sends it round the queue.
+  const marker = current === null ? null : `${current}:${row.answered}`;
+  if (marker !== null && row.cheat_exercise === marker) return { cheatsheet, cheatsheetLeft: row.cheat_left };
+  if (row.cheat_left <= 0) throw new Error("No cheatsheet openings left this session");
+  db.run("UPDATE practice_sessions SET cheat_left = cheat_left - 1, cheat_exercise = ? WHERE id = ?", [marker, sessionId]);
+  return { cheatsheet, cheatsheetLeft: row.cheat_left - 1 };
 }
 
 export function quitSession(userId: string, sessionId: string): PracticeSession {

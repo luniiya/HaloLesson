@@ -1,6 +1,6 @@
 import { useState, type CSSProperties } from "react";
 import { BLANK, type PracticeExercise } from "@halolesson/shared";
-import MathText from "./MathText";
+import { InlineMarkdown } from "./Markdown";
 
 // Answer inputs for the order, match and fill_blanks exercises. Each reports
 // the full answer once it is complete, or null while something is missing.
@@ -23,7 +23,7 @@ export function OrderAnswer({ exercise, disabled, onAnswer }: { exercise: Practi
         {picked.map((index, position) => (
           <li key={index}>
             <button type="button" className="practice-chip practice-chip-placed" disabled={disabled} onClick={() => update(picked.filter((item) => item !== index))} aria-label={`Remove ${exercise.options[index]} (position ${position + 1})`}>
-              <span className="practice-chip-number">{position + 1}</span><MathText text={exercise.options[index]!} />
+              <span className="practice-chip-number">{position + 1}</span><InlineMarkdown text={exercise.options[index]!} />
             </button>
           </li>
         ))}
@@ -31,7 +31,7 @@ export function OrderAnswer({ exercise, disabled, onAnswer }: { exercise: Practi
       <div className="flex flex-wrap gap-3" aria-label="Items to place">
         {exercise.options.map((option, index) => (
           <button key={index} type="button" className={`practice-chip ${picked.includes(index) ? "invisible" : ""}`} disabled={disabled || picked.includes(index)} onClick={() => update([...picked, index])}>
-            <MathText text={option} />
+            <InlineMarkdown text={option} />
           </button>
         ))}
       </div>
@@ -69,7 +69,7 @@ export function MatchAnswer({ exercise, disabled, onAnswer }: { exercise: Practi
         className={`practice-chip w-full justify-start ${isSelected ? "practice-chip-selected" : ""} ${pair >= 0 ? "practice-chip-paired" : ""}`}
         style={color ? { "--pair": color } as CSSProperties : undefined}>
         {pair >= 0 && <span className="practice-chip-number">{pair + 1}</span>}
-        <MathText text={text} />
+        <InlineMarkdown text={text} />
       </button>
     );
   };
@@ -94,7 +94,7 @@ export function BlanksAnswer({ exercise, disabled, onAnswer }: { exercise: Pract
     <p className="text-2xl font-black leading-[2.4] sm:text-3xl">
       {parts.map((part, index) => (
         <span key={index}>
-          <MathText text={part} />
+          <InlineMarkdown text={part} />
           {index < values.length && (
             <input className="practice-blank" value={values[index]} onChange={(event) => update(index, event.target.value)} disabled={disabled}
               aria-label={`Blank ${index + 1}`} autoFocus={index === 0} style={{ width: `${Math.max(4, values[index]!.length + 1)}ch` }} />

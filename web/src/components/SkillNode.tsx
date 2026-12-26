@@ -46,7 +46,7 @@ export default function SkillNode({ skill, palette, onSelect, className = "skill
   const [base, dark] = skill.locked ? ["var(--color-swan)", "var(--color-hare)"] : skill.medal ? MEDAL_COLORS[skill.medal] : palette;
   const state = skill.locked ? "locked" : progressLabel(skill);
   return (
-    <button type="button" className={`level ${className} ${skill.locked ? "skill-node-locked" : ""}`} style={{ "--level": base, "--level-dark": dark, ...style } as CSSProperties} onClick={() => onSelect(skill)} aria-pressed={pressed} aria-label={`${skill.title}${skill.start ? ", start" : ""}, ${state}`}>
+    <button type="button" className={`level ${className} ${skill.locked ? "skill-node-locked" : ""} ${skill.medal && !skill.locked ? "level-coin" : ""}`} style={{ "--level": base, "--level-dark": dark, ...style } as CSSProperties} onClick={() => onSelect(skill)} aria-pressed={pressed} aria-label={`${skill.title}${skill.start ? ", start" : ""}, ${state}`}>
       <span className="level-ring level-ring-custom">
         <Ring arcs={tierRing(skill)} />
         <span className="level-button">

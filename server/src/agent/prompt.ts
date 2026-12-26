@@ -1,4 +1,4 @@
-import { BLANK, DEFAULT_HEARTS, DEFAULT_SESSION_SIZE, LEVEL_LABELS, MAX_CONCEPTS, MAX_HEARTS, MAX_LEVEL, MAX_LINKS_PER_SKILL, MAX_NOTES_LENGTH, MAX_SESSION_SIZE, MEDAL_COPPER_DAYS, MEDAL_SILVER_DAYS, SUBJECT_ICONS, TIERS } from "@halolesson/shared";
+import { SUBJECT_COLORS, BLANK, DEFAULT_HEARTS, DEFAULT_SESSION_SIZE, LEVEL_LABELS, MAX_CHEATSHEET_LENGTH, MAX_CONCEPTS, MAX_HEARTS, MAX_LEVEL, MAX_LINKS_PER_SKILL, MAX_NOTES_LENGTH, MAX_SESSION_SIZE, MEDAL_COPPER_DAYS, MEDAL_SILVER_DAYS, SUBJECT_ICONS, TIERS } from "@halolesson/shared";
 
 // The copy-paste prompt that connects an agent to one account, and the plain
 // text API reference it points to. Both are built from the origin the user's
@@ -35,7 +35,7 @@ Keep this token private. It gives full access to my lessons and doesn't expire; 
 - Link each skill to the skills it builds on or relates to (putSkill linkTo, or linkSkills), so the map reads like a map of the field: foundations connect to what grows from them. Mark where a beginner should begin with start: true (that links the skill to the map's start flag).
 - Every skill has four tiers, cleared in order: easy, medium, hard, expert. Each tier has its own pool of exercises, so give each exercise a tier. Every skill must have exercises in all four tiers: a skill isn't done until it does. Easy checks the idea in its plainest form; expert is the nastiest version a strong learner still gets wrong. Practice serves the questions the learner is most likely to fail, so a bigger pool means fewer repeats: aim for at least 8 per tier.
 - Tag each exercise with concepts: short tags for what it tests ("chain rule", "sign of the result", "forgot +C"). Reuse the same tags across exercises. Wrong answers count against them, which is how the server finds what I struggle with.
-- Write math in LaTeX between $...$ inline or $$...$$ on its own line (prompts, options, explanations); the app renders it.
+- Write math in LaTeX between $...$ inline or $$...$$ on its own line (prompts, options, explanations); the app renders it. Code goes in \`backticks\` inline, or in a fenced block with its language (\`\`\`python) in prompts and explanations; the app highlights it.
 - Practice should be procedural: applying the idea, not recalling trivia. Varied contexts, unambiguous answers, and an explanation on every exercise that teaches why.
 - Mix the exercise types: multiple choice, free text, order (put steps or values in sequence), match (pair terms with definitions, expressions with values) and fill in the blanks. Typed answers are matched ignoring case and extra spaces, so list every reasonable form (e.g. "1/2", "0.5").
 - When I ask for review, read my progress, recent mistakes and a skill's insight (weak concepts, exercises I'd likely fail), then write new exercises that hit those weak concepts.
@@ -68,8 +68,8 @@ MCP: the same operations are MCP tools at ${origin}/mcp (Streamable HTTP, same h
 
 Model
 -----
-folder { id, parentId (null: top level), name (max 80), color (hex like #7c5cff), position }   folders nest inside folders (max 200 folders)
-subject { id, type: subject|tracker, name (max 80), description (max 500), color: green|blue|purple|orange|red, gradientStart, gradientEnd (hex like #58cc02),
+folder { id, parentId (null: top level), name (max 80), color (hex like #7c5cff), icon (null: plain folder glyph, or a subject icon id), position }   folders nest inside folders (max 200 folders)
+subject { id, type: subject|tracker, name (max 80), description (max 500), color: ${SUBJECT_COLORS.join("|")}, gradientStart, gradientEnd (hex like #58cc02),
           icon: ${ICONS}|null, level (0-${MAX_LEVEL} or null), notes (max ${MAX_NOTES_LENGTH}), folderId (null: top level), position,
           unlockInOrder (true, the default: a skill opens only once it is a start skill or linked to a finished one),
           unlockTier: ${TIERS.join("|")} (the tier a skill must clear to count as finished; default hard) }
@@ -78,7 +78,8 @@ self-rating (${LEVEL_SCALE}); subjects have a level too. Only set a level when I
 position is the 0-based order among the folders and subjects under the same parent.
   unit { id, subjectId, title (max 120), description (max 500), position }   a region of the subject's map
     skill { id, unitId, title (max 120), description (max 500), position, start (where learning begins: linked to the map's start flag),
-            sessionSize (questions per session, 1-${MAX_SESSION_SIZE}, default ${DEFAULT_SESSION_SIZE}), hearts (wrong answers allowed per session, 1-${MAX_HEARTS}, default ${DEFAULT_HEARTS}), exercises[] }
+            sessionSize (questions per session, 1-${MAX_SESSION_SIZE}, default ${DEFAULT_SESSION_SIZE}), hearts (wrong answers allowed per session, 1-${MAX_HEARTS}, default ${DEFAULT_HEARTS}),
+            cheatsheet (markdown, max ${MAX_CHEATSHEET_LENGTH}), cheatsheetUses (openings per session, 0-${MAX_SESSION_SIZE}, null: one per 3 questions), exercises[] }
   links: pairs of skill ids of the same subject, no direction (max ${MAX_LINKS_PER_SKILL} per skill). The server lays the map out from the links
   and regions; there are no coordinates to set.
       exercise, multiple choice: { id, tier, concepts, type: "multiple_choice", prompt (max 2000), options: string[] (2+, each max 500), correctIndex, explanation (max 2000) }
@@ -91,19 +92,25 @@ Tiers: a skill has four, cleared in order, each with its own exercise pool. A se
 the learner is most likely to fail (FSRS memory model on every past answer, failed sessions included), a wrong answer costs a heart and
 comes back at the end of the session, and zero hearts fails the session. Answering everything clears the tier. Clearing expert makes the
 skill gold; without another expert clear it turns silver after ${MEDAL_SILVER_DAYS} days and copper after ${MEDAL_COPPER_DAYS}. tiersCleared is 0-4; medal is gold|silver|copper|null.
+Cheatsheets: a skill can have a cheatsheet, markdown (headings, lists, tables, **bold**, inline code, fenced code blocks, LaTeX math like the exercises) the learner can open while
+practising; each session allows cheatsheetUses openings (default one per 3 questions, rounded up; 0 turns it off). Never write one when you create a skill:
+it is empty until I ask you to put something in it, and then it holds what I asked for. to change it, use editCheatsheet (append a section, or
+find + replace exact text) instead of resending the sheet; putSkill's cheatsheet replaces the whole text, so only use it to write a first version or start over. I can also edit it myself in haloLesson.
 The server assigns every id. Typed answers (free text, blanks) match ignoring case and repeated spaces.
 order shows the items shuffled; match shows the left column in order and the right one shuffled.
 Math: prompt, options, answers shown and explanation render LaTeX between $...$ (inline) or $$...$$ (display); \\$ is a literal dollar.
-Rendering is sandboxed (no links, images or HTML). Typed answers are compared as plain text, so ask for answers the learner can type.
+Code: all of them render \`inline code\`; prompt (except fill_blanks) and explanation are markdown, so a fenced block with a language tag
+(\`\`\`python, js, ts, java, c, cpp, cs, go, rust, sql, bash, html, css, json, yaml...) is shown syntax-highlighted. Untagged blocks stay plain.
+Rendering is sandboxed (no images or HTML; only http(s) and mailto links). Typed answers are compared as plain text, so ask for answers the learner can type.
 explanation is optional to the server, but always write one: it's what the learner sees after answering.
 Limits: 500 subjects, 200 folders, 100 units per subject, 100 skills per unit, 400 exercises per skill (all tiers together).
 
 Reads
 -----
-GET /api/agent/library               -> { revision, folders: [{ id, parentId, name, color, position, state, deletedAt?, purgesAt? }],
+GET /api/agent/library               -> { revision, folders: [{ id, parentId, name, color, icon, position, state, deletedAt?, purgesAt? }],
                                           subjects: [{ id, type, name, description, icon, folderId, position, state, unitCount, skillCount, completedCount, level, updatedAt, deletedAt?, purgesAt? }] }
                                         state is active | archived | trashed (inherited from folders above). Trashed items are listed until purgesAt.
-GET /api/agent/subjects/:id          -> { revision, subject, links: [[skillId, skillId]], units: [{ id, title, description, skills: [{ id, title, description, start, locked, tiersCleared, medal, mastery, sessionSize, hearts, exercises }] }] }
+GET /api/agent/subjects/:id          -> { revision, subject, links: [[skillId, skillId]], units: [{ id, title, description, skills: [{ id, title, description, start, locked, tiersCleared, medal, mastery, sessionSize, hearts, cheatsheet, cheatsheetUses, exercises }] }] }
 GET /api/agent/progress[?subjectId=] -> { revision, skills: [{ skillId, skillTitle, subjectId, subjectName, tiersCleared, medal, mastery, correctAttempts, totalAttempts, lastPracticedAt,
                                                     struggles: [{ concept, answered, wrong, failRate, medianMs }] }],
                                           recentMistakes: [{ exerciseId, skillId, tier, concepts, prompt, durationMs, answerGiven, correctAnswer, at }] }
@@ -158,10 +165,12 @@ POST /api/agent/commits
 Exactly one command per request. Commands:
   { "op": "putSubject", "subject": { id?, type?, name, description?, color?, gradientStart?, gradientEnd?, level?, notes?, unlockInOrder?, unlockTier? } }   result { id }
   { "op": "putUnit",    "unit":    { id?, subjectId, title, description?, position? } }                     result { id }
-  { "op": "putSkill",   "skill":   { id?, unitId, title, description?, position?, start?, sessionSize?, hearts?, linkTo?, exercises? } }   result { id, exerciseIds, missingTiers }
+  { "op": "putSkill",   "skill":   { id?, unitId, title, description?, position?, start?, sessionSize?, hearts?, cheatsheet?, cheatsheetUses?, linkTo?, exercises? } }   result { id, exerciseIds, missingTiers }
+  { "op": "editCheatsheet", "skillId": "<id>", append: "<markdown>" | find: "<exact text, once>", replace: "<new text>", replaceAll? }   result { id, length, replaced? }
+                                          Like a file edit: append adds a section at the end; find must match exactly once (or set replaceAll), empty replace deletes.
   { "op": "linkSkills" | "unlinkSkills", "a": "<skill id>", "b": "<skill id>" }                            result { subjectId }
                                           Either id can be "start", the subject's start flag: linking a skill to it is the same as start: true.
-  { "op": "putFolder", "folder": { id?, name, color?, parentId?, position? } }                              result { id }
+  { "op": "putFolder", "folder": { id?, name, color?, icon?, parentId?, position? } }                              result { id }
   { "op": "moveItem", "kind": "subject" | "folder", "id": "<id>", "parentId": "<folder id>" | null, "position"?: n }   result { id, kind }
   { "op": "archiveItem", "kind": "subject" | "folder", "id": "<id>", "archived"?: true | false }           result { id, kind }
   { "op": "trashItem" | "restoreItem", "kind": "subject" | "folder", "id": "<id>" }                       result { id, kind }

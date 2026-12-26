@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
-import { IconCheck, IconHeartFilled, IconLock, IconX } from "@tabler/icons-react";
+import { IconCheck, IconHeartFilled, IconLock, IconNotes, IconX } from "@tabler/icons-react";
 import { TIER_LABELS, TIERS, type Skill, type SkillInsight, type Tier } from "@halolesson/shared";
 import { api } from "$lib/api";
+import CheatsheetDialog from "./CheatsheetDialog";
 import { progressLabel } from "./SkillNode";
 
 // The card under the map for the selected skill: its four tiers (cleared ones
@@ -10,6 +11,7 @@ import { progressLabel } from "./SkillNode";
 // settings and the concepts the learner struggles with most.
 export default function SkillPreview({ skill, unlockTier, onClose }: { skill: Skill; unlockTier: Tier; onClose: () => void }) {
   const [insight, setInsight] = useState<SkillInsight | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
   useEffect(() => {
     let active = true;
     setInsight(null);
@@ -59,6 +61,11 @@ export default function SkillPreview({ skill, unlockTier, onClose }: { skill: Sk
               <span className="flex items-center gap-1 text-xs font-extrabold uppercase text-wolf">
                 {skill.sessionSize} questions · <IconHeartFilled size={14} className="text-cardinal" aria-hidden="true" />{skill.hearts}
               </span>
+              {skill.cheatsheet.trim() && (
+                <button type="button" className="practice-cheatsheet text-sm" onClick={() => setSheetOpen(true)} aria-label="Open cheatsheet" title="Cheatsheet">
+                  <IconNotes size={20} aria-hidden="true" />Cheatsheet
+                </button>
+              )}
             </div>
             {struggles.length > 0 && (
               <div className="mt-4">
@@ -76,6 +83,7 @@ export default function SkillPreview({ skill, unlockTier, onClose }: { skill: Sk
         )}
         {skill.locked && <span className="button button-secondary mt-4 gap-2 opacity-70" aria-disabled="true"><IconLock size={18} />Locked</span>}
       </div>
+      {sheetOpen && <CheatsheetDialog title={`${skill.title} cheatsheet`} source={skill.cheatsheet} onClose={() => setSheetOpen(false)} />}
       <button type="button" onClick={onClose} className="absolute right-3 top-2 rounded-lg p-2 text-wolf hover:bg-eel hover:text-ink" aria-label="Close skill preview"><IconX size={18} /></button>
     </section>
   );

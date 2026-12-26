@@ -202,6 +202,8 @@ interface SkillRow {
   last_practiced_at: string | null;
   session_size: number;
   hearts: number;
+  cheatsheet: string;
+  cheatsheet_uses: number | null;
   tier_counts: string;
   x: number | null;
   y: number | null;
@@ -247,6 +249,8 @@ export function getSubject(userId: string, subjectId: string): SubjectDetail {
         lastPracticedAt: skill.last_practiced_at,
         sessionSize: skill.session_size,
         hearts: skill.hearts,
+        cheatsheet: skill.cheatsheet,
+        cheatsheetUses: skill.cheatsheet_uses,
         tierCounts: tierCounts(skill.tier_counts),
         x: skill.x,
         y: skill.y,

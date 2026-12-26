@@ -1,18 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { IconEye, IconPencil } from "@tabler/icons-react";
+import { IconEye, IconFolder, IconFolderOpen, IconPencil } from "@tabler/icons-react";
 import { libraryStates, type Library, type Subject, type SubjectType } from "@halolesson/shared";
 import { useLibraryEvents } from "$lib/events";
 import { libraryApi, type Entry } from "$lib/library";
 import AddMenu from "../components/AddMenu";
 import Button from "../components/Button";
-import ConfirmDialog from "../components/ConfirmDialog";
+import CreateFolderDialog from "../components/CreateFolderDialog";
 import CreateSubjectForm from "../components/CreateSubjectForm";
 import BookArtwork from "../components/BookArtwork";
 import LevelDialog from "../components/LevelDialog";
 import LibraryItemDialog from "../components/LibraryItemDialog";
 import LibraryOrbit from "../components/LibraryOrbit";
-import { layoutOrbit, openChainTo } from "../components/OrbitView";
+import { activeFolderIds, layoutOrbit, openChainTo } from "../components/OrbitView";
+
+const OPEN_FOLDERS_KEY = "halolesson:open-folders";
+const readOpenFolders = () => { try { return localStorage.getItem(OPEN_FOLDERS_KEY) ?? ""; } catch { return ""; } };
+const saveOpenFolders = (ids: string[]) => { try { localStorage.setItem(OPEN_FOLDERS_KEY, ids.join(",")); } catch { /* private window: just not remembered */ } };
 
 export default function SubjectsPage() {
   const [library, setLibrary] = useState<Library | null>(null);
@@ -33,10 +37,12 @@ export default function SubjectsPage() {
 
   const states = library ? libraryStates(library) : null;
 
-  // Folders opened in place on the orbit (both in and out of Edit mode), kept
-  // in the URL so Back returns to them.
-  const open = params.get("open")?.split(",").filter(Boolean) ?? [];
+  // Folders opened in place on the orbit (both in and out of Edit mode). The
+  // URL carries them so Back returns to them; the browser remembers the last
+  // set, so they are still open on the next visit.
+  const open = (params.has("open") ? params.get("open")! : readOpenFolders()).split(",").filter(Boolean);
   function setOpen(ids: string[]) {
+    saveOpenFolders(ids);
     setParams((current) => {
       const next = new URLSearchParams(current);
       if (ids.length) next.set("open", ids.join(","));
@@ -44,9 +50,11 @@ export default function SubjectsPage() {
       return next;
     }, { replace: true });
   }
-  // New subjects and folders go into the innermost open folder.
-  const chain = library ? layoutOrbit(library, open).chain : [];
-  const folderId = chain.at(-1) ?? null;
+  // New subjects and folders go into the folder opened last.
+  const opened = library ? layoutOrbit(library, open).opened : [];
+  const allFolders = library ? activeFolderIds(library) : [];
+  const allOpen = allFolders.length > 0 && allFolders.every((id) => opened.includes(id));
+  const folderId = opened.at(-1) ?? null;
   const folder = library?.folders.find((item) => item.id === folderId) ?? null;
 
   const subjects = library && states ? library.subjects.filter((subject) => states.get(subject.id) === "active") : [];
@@ -61,17 +69,25 @@ export default function SubjectsPage() {
       <header className="@container mb-8 flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
         <h1 className="text-[2rem] font-black leading-tight tracking-tight sm:text-4xl">What will you level up?</h1>
         {(editing || !everythingGone) && (
-          <div className="relative shrink-0 self-end sm:self-auto">
-            <button type="button" className={`button mode-button ${editing ? "mode-button-editing" : ""}`} aria-pressed={editing} title={editing ? "Back to viewing" : "Edit your library"}
-              onClick={() => { setEditing(!editing); setCreating(null); }}>
-              {editing ? <IconPencil className="mr-2" size={20} stroke={2.5} aria-hidden="true" /> : <IconEye className="mr-2" size={20} stroke={2.5} aria-hidden="true" />}
-              {editing ? "Editing" : "Viewing"}
-            </button>
-            {editing && (
-              <div className="absolute right-0 top-full z-30 mt-3 @4xl:right-full @4xl:top-0 @4xl:mr-3 @4xl:mt-0">
-                <AddMenu onChoose={(choice) => (choice === "folder" ? setNaming(true) : setCreating(choice))} />
-              </div>
+          <div className="flex shrink-0 items-center gap-3 self-end sm:self-auto">
+            {allFolders.length > 0 && (
+              <button type="button" className="button button-secondary order-last" title={allOpen ? "Close every folder" : "Open every folder"} onClick={() => setOpen(allOpen ? [] : allFolders)}>
+                {allOpen ? <IconFolder className="mr-2" size={20} stroke={2.5} aria-hidden="true" /> : <IconFolderOpen className="mr-2" size={20} stroke={2.5} aria-hidden="true" />}
+                {allOpen ? "Close all" : "Open all"}
+              </button>
             )}
+            <div className="relative">
+              <button type="button" className={`button mode-button ${editing ? "mode-button-editing" : ""}`} aria-pressed={editing} title={editing ? "Back to viewing" : "Edit your library"}
+                onClick={() => { setEditing(!editing); setCreating(null); }}>
+                {editing ? <IconPencil className="mr-2" size={20} stroke={2.5} aria-hidden="true" /> : <IconEye className="mr-2" size={20} stroke={2.5} aria-hidden="true" />}
+                {editing ? "Editing" : "Viewing"}
+              </button>
+              {editing && (
+                <div className="absolute right-0 top-full z-30 mt-3 @4xl:right-full @4xl:top-0 @4xl:mr-3 @4xl:mt-0">
+                  <AddMenu onChoose={(choice) => (choice === "folder" ? setNaming(true) : setCreating(choice))} />
+                </div>
+              )}
+            </div>
           </div>
         )}
       </header>
@@ -131,7 +147,7 @@ export default function SubjectsPage() {
       )}
 
       {library && selected && (
-        <LibraryItemDialog key={selected.item.id} entry={selected} library={library} onOpenFolder={(id) => setOpen(openChainTo(library, id))} onChanged={load} onClose={() => setSelected(null)} />
+        <LibraryItemDialog key={selected.item.id} entry={selected} library={library} onOpenFolder={(id) => setOpen([...open, ...openChainTo(library, id).filter((item) => !open.includes(item))])} onChanged={load} onClose={() => setSelected(null)} />
       )}
       {creating && (
         <CreateSubjectForm
@@ -148,9 +164,9 @@ export default function SubjectsPage() {
       )}
       {rating && <LevelDialog key={rating.id} subject={rating} onChanged={load} onClose={() => setRating(null)} />}
       {naming && (
-        <ConfirmDialog title="New folder" confirmLabel="Create folder" input={{ label: "Folder name", placeholder: "e.g. Languages" }} onConfirm={async (name) => { await libraryApi.createFolder(name, folderId); load(); }} onClose={() => setNaming(false)}>
+        <CreateFolderDialog onCreate={async ({ name, color, icon }) => { await libraryApi.createFolder(name, folderId, { color, icon }); load(); }} onClose={() => setNaming(false)}>
           {folder ? <>It goes inside <b>{folder.name}</b>. Drag subjects onto it to fill it.</> : "Drag subjects onto it to fill it."}
-        </ConfirmDialog>
+        </CreateFolderDialog>
       )}
     </div>
   );

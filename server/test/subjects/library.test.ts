@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { libraryStates, TRASH_RETENTION_DAYS } from "@halolesson/shared";
+import { LEVEL_LABELS, libraryStates, MAX_LEVEL, SUBJECT_COLORS, SUBJECT_COLOR_INFO, TRASH_RETENTION_DAYS } from "@halolesson/shared";
 import { db } from "../../src/db";
 import { createFolder, getLibrary, moveItem, purgeTrash, restoreItem, setArchived, trashItem, updateFolder } from "../../src/library";
 import { createSubject, getSubject, listSubjects, updateSubject } from "../../src/subjects";
@@ -127,5 +127,55 @@ describe("archive and trash", () => {
     const source = await Bun.file(`${import.meta.dir}/../../src/index.ts`).text();
     expect(source).not.toMatch(/DELETE: .*(Subject|Folder|Trash)/);
     expect(source).not.toContain("/api/library/delete");
+  });
+});
+
+describe("folder icons and subject colors", () => {
+  test("a folder starts with no icon; create, update and reset validate the icon", () => {
+    const user = makeUser();
+    expect(createFolder(user.id, "Plain").icon).toBeNull();
+    const folder = createFolder(user.id, "Maths", "#12b5a5", null, "math");
+    expect(folder.icon).toBe("math");
+    expect(updateFolder(user.id, folder.id, { name: "Maths 2" }).icon).toBe("math");
+    expect(updateFolder(user.id, folder.id, { icon: "atom" }).icon).toBe("atom");
+    expect(updateFolder(user.id, folder.id, { icon: null }).icon).toBeNull();
+    expect(() => updateFolder(user.id, folder.id, { icon: "nope" })).toThrow("icon");
+    expect(() => createFolder(user.id, "Bad", "#12b5a5", null, "nope")).toThrow("icon");
+    expect(getLibrary(user.id).folders.find((item) => item.id === folder.id)?.icon).toBeNull();
+  });
+
+  test("every preset color is accepted by a subject, with a default gradient end", () => {
+    const user = makeUser();
+    expect(SUBJECT_COLORS.length).toBeGreaterThan(5);
+    for (const color of SUBJECT_COLORS) {
+      const [main, , , end] = SUBJECT_COLOR_INFO[color];
+      expect(createSubject(user.id, color, "", color, main, end).color).toBe(color);
+    }
+  });
+
+  test("level names: 6 Confident, 7 Very good, 8 Excellent, 9 and 10 unchanged", () => {
+    expect(LEVEL_LABELS.slice(5)).toEqual(["Okay", "Confident", "Very good", "Excellent", "Brilliant", "The best"]);
+    expect(LEVEL_LABELS).toHaveLength(MAX_LEVEL + 1);
+  });
+});
+
+describe("folder icons in export and import", () => {
+  test("a backup keeps a folder's icon, and a file without one imports as the plain folder", async () => {
+    const { buildExport, parseImport, importSubjects } = await import("../../src/dataExport");
+    const user = makeUser();
+    const folder = createFolder(user.id, "Maths", "#12b5a5", null, "math");
+    subject(user.id, "Algebra", folder.id);
+    const file = buildExport(user.id);
+    expect(file.folders?.[0]?.icon).toBe("math");
+    const parsed = parseImport(JSON.parse(JSON.stringify(file)));
+    const target = makeUser();
+    importSubjects(target.id, parsed.subjects, parsed.folders);
+    expect(getLibrary(target.id).folders[0]).toMatchObject({ name: "Maths", icon: "math" });
+    const old = JSON.parse(JSON.stringify(file));
+    delete old.folders[0].icon;
+    const other = makeUser();
+    const again = parseImport(old);
+    importSubjects(other.id, again.subjects, again.folders);
+    expect(getLibrary(other.id).folders[0]!.icon).toBeNull();
   });
 });

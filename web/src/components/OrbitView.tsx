@@ -19,6 +19,8 @@ export interface Placed {
   angle: number; // outward direction, degrees
   depth: number; // 0 = ring
   from?: { x: number; y: number };
+  // Just closed: still drawn for a moment, folding back into its folder.
+  leaving?: boolean;
 }
 
 const rad = (deg: number) => (deg * Math.PI) / 180;
@@ -42,25 +44,28 @@ export const activeEntries = (library: Library, folderId: string | null) => {
   return entriesIn(library, folderId).filter((entry) => states.get(entry.item.id) === "active");
 };
 
-// Where every circle goes: the top level on the ring, then each folder in the
-// open chain (outermost first) fanned out. `chain` is the part of `open` that
-// is still showing.
-export function layoutOrbit(library: Library, open: string[]): { placed: Placed[]; chain: string[] } {
+// Where every circle goes: the top level on the ring, then every open folder
+// (at any depth, any number at once) fanned out. `opened` is the part of
+// `open` that is actually showing (a folder inside a closed one is hidden),
+// in the order the folders were opened.
+export function layoutOrbit(library: Library, open: string[]): { placed: Placed[]; opened: string[] } {
   const ring = activeEntries(library, null);
   const placed: Placed[] = ring.map((entry, index) => {
     const angle = -90 + (index * 360) / ring.length;
     return { entry, parentId: null, angle, depth: 0, x: 50 + Math.cos(rad(angle)) * RING_R, y: 50 + Math.sin(rad(angle)) * RING_R };
   });
-  const chain: string[] = [];
-  let level = placed;
-  for (const id of open) {
-    const folder = level.find((node) => node.entry?.kind === "folder" && node.entry.item.id === id);
-    if (!folder) break;
-    chain.push(id);
-    level = fan(folder, id, activeEntries(library, id));
-    placed.push(...level);
-  }
-  return { placed, chain };
+  const showing = new Set<string>();
+  const fanOut = (level: Placed[]) => {
+    for (const node of level) {
+      if (node.entry?.kind !== "folder" || !open.includes(node.entry.item.id) || showing.has(node.entry.item.id)) continue;
+      showing.add(node.entry.item.id);
+      const children = fan(node, node.entry.item.id, activeEntries(library, node.entry.item.id));
+      placed.push(...children);
+      fanOut(children);
+    }
+  };
+  fanOut([...placed]);
+  return { placed, opened: open.filter((id) => showing.has(id)) };
 }
 
 // Folder chain from the top level down to `folderId`, for opening it in place.
@@ -73,16 +78,51 @@ export function openChainTo(library: Library, folderId: string): string[] {
   return chain;
 }
 
+// Every folder that is not archived or trashed, for "Open all".
+export function activeFolderIds(library: Library): string[] {
+  const states = libraryStates(library);
+  return library.folders.filter((folder) => states.get(folder.id) === "active").map((folder) => folder.id);
+}
+
+export const nodeRadius = (node: Placed) => (node.depth ? CHILD_NODE_R : RING_NODE_R);
+
+// How long a closed folder's circles take to fold back in (see .orbit-leaving).
+const LEAVE_MS = 260;
+
+// `placed` plus the circles that just went away, flagged `leaving`, so closing
+// a folder can animate. Only fanned-out circles leave this way; a ring circle
+// that disappears (archived, trashed) just goes.
+export function useLeavingNodes(placed: Placed[]): Placed[] {
+  const [leaving, setLeaving] = useState<Placed[]>([]);
+  const previous = useRef(placed);
+  const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  useLayoutEffect(() => {
+    const now = new Set(placed.map(nodeKey));
+    const gone = previous.current.filter((node) => node.from && !now.has(nodeKey(node)));
+    previous.current = placed;
+    if (!gone.length) return;
+    setLeaving((current) => [...current.filter((node) => !gone.some((other) => nodeKey(other) === nodeKey(node))), ...gone]);
+    const timer = setTimeout(() => {
+      timers.current.delete(timer);
+      setLeaving((current) => current.filter((node) => !gone.includes(node)));
+    }, LEAVE_MS);
+    timers.current.add(timer);
+  }, [placed]);
+  useEffect(() => () => timers.current.forEach(clearTimeout), []);
+  const now = new Set(placed.map(nodeKey));
+  return [...placed, ...leaving.filter((node) => !now.has(nodeKey(node))).map((node) => ({ ...node, leaving: true }))];
+}
+
 export const nodeKey = (node: Placed) => `${node.depth}:${node.entry?.item.id ?? `empty:${node.parentId}`}`;
 
 // Inline position for a circle, plus the branch-out animation for fanned ones.
 export function nodeStyle(node: Placed, index: number): CSSProperties {
-  return { left: `${node.x}%`, top: `${node.y}%`, ...(node.from ? { "--from-x": `${node.from.x}%`, "--from-y": `${node.from.y}%`, animationDelay: `${(index % 8) * 30}ms` } : {}) } as CSSProperties;
+  return { left: `${node.x}%`, top: `${node.y}%`, ...(node.from ? { "--from-x": `${node.from.x}%`, "--from-y": `${node.from.y}%`, animationDelay: `${node.leaving ? 0 : (index % 8) * 30}ms` } : {}) } as CSSProperties;
 }
 
 interface StageProps {
   placed: Placed[];
-  chain: string[];
+  opened: string[];
   onOpenChange: (open: string[]) => void;
   center: ReactNode;
   decorations?: ReactNode;
@@ -92,9 +132,9 @@ interface StageProps {
 }
 
 // The frame both orbits share: ring, center, dashed branches, and a world that
-// slides (and shrinks if needed) to keep every open branch in view. Escape or a
-// click on the background closes open folders.
-export function OrbitStage({ placed, chain, onOpenChange, center, decorations, className = "", worldRef, children }: StageProps) {
+// slides (and shrinks if needed) to keep every open branch in view. Escape closes
+// the folder opened last; clicking the background leaves folders as they are.
+export function OrbitStage({ placed, opened, onOpenChange, center, decorations, className = "", worldRef, children }: StageProps) {
   const outerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   // How wide the area around the stage is, in stage percent.
@@ -113,8 +153,8 @@ export function OrbitStage({ placed, chain, onOpenChange, center, decorations, c
   }, []);
 
   useEffect(() => {
-    if (!chain.length) return;
-    const close = (event: KeyboardEvent) => { if (event.key === "Escape" && !document.querySelector("dialog[open]")) onOpenChange(chain.slice(0, -1)); };
+    if (!opened.length) return;
+    const close = (event: KeyboardEvent) => { if (event.key === "Escape" && !document.querySelector("dialog[open]")) onOpenChange(opened.slice(0, -1)); };
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
   });
@@ -135,11 +175,11 @@ export function OrbitStage({ placed, chain, onOpenChange, center, decorations, c
   return (
     <div ref={outerRef} className="orbit-spill flex w-full justify-center" style={{ marginBlock: spill }}>
       <div ref={stageRef} className={`subject-orbit-stage ${className}`}>
-        <div ref={worldRef} className="orbit-world" style={world} onClick={(event) => { if (event.target === event.currentTarget && chain.length) onOpenChange([]); }}>
+        <div ref={worldRef} className="orbit-world" style={world}>
           <div className="subject-orbit-ring" aria-hidden="true" />
           {decorations}
           <svg className="orbit-branches" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-            {placed.map((node) => node.from && <line key={nodeKey(node)} x1={node.from.x} y1={node.from.y} x2={node.x} y2={node.y} />)}
+            {placed.map((node) => node.from && <line key={nodeKey(node)} className={node.leaving ? "orbit-leaving-line" : undefined} x1={node.from.x} y1={node.from.y} x2={node.x} y2={node.y} />)}
           </svg>
           <div className="subject-orbit-center">{center}</div>
           {children}
@@ -149,9 +189,7 @@ export function OrbitStage({ placed, chain, onOpenChange, center, decorations, c
   );
 }
 
-// Toggling the folder at `depth` of the chain closes it, or opens it in place
-// of whatever was open at that depth.
-export function toggleIn(chain: string[], depth: number, id: string): string[] {
-  const kept = chain.slice(0, depth);
-  return chain[depth] === id ? kept : [...kept, id];
+// Toggling a folder closes it, or opens it in place next to the others.
+export function toggleIn(opened: string[], id: string): string[] {
+  return opened.includes(id) ? opened.filter((item) => item !== id) : [...opened, id];
 }
