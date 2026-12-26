@@ -1,15 +1,8 @@
 import { useEffect, useRef } from "react";
 import type { Icon } from "@tabler/icons-react";
-import { LEVEL_LABELS, MAX_LEVEL, type Folder, type Subject } from "@halolesson/shared";
+import { LEVEL_LABELS, MAX_LEVEL, SUBJECT_COLOR_INFO, type Folder, type Subject } from "@halolesson/shared";
 import { mixColors } from "$lib/colors";
 
-const colors = {
-  green: ["#58cc02", "#46a302", "#89e219"],
-  blue: ["#1cb0f6", "#1899d6", "#66d4ff"],
-  purple: ["#ce82ff", "#a560d8", "#e2b0ff"],
-  orange: ["#ff9600", "#cc7a00", "#ffbe45"],
-  red: ["#ff4b4b", "#cc3b3b", "#ff8585"],
-};
 
 // One arc of a ring, in degrees clockwise from the top. `fill` arcs take the
 // circle's color (or gold for levels); track arcs take the ring track color.
@@ -82,7 +75,7 @@ export function OrbitFace({ Symbol, label, meta, drop, ring }: { Symbol: Icon; l
 }
 
 export function subjectColors(subject: Pick<Subject, "color" | "gradientStart">) {
-  return { color: subject.gradientStart, dark: colors[subject.color][1] };
+  return { color: subject.gradientStart, dark: SUBJECT_COLOR_INFO[subject.color][1] };
 }
 
 export function folderColors(folder: Pick<Folder, "color">) {

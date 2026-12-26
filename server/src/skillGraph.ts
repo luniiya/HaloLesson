@@ -1,4 +1,4 @@
-import { MAP_SPACING, MAP_Y_SCALE, MAX_HEARTS, MAX_LINKS_PER_SKILL, MAX_SESSION_SIZE, skillLocks, START_NODE, TIERS } from "@halolesson/shared";
+import { MAP_SPACING, MAP_Y_SCALE, MAX_CHEATSHEET_LENGTH, MAX_HEARTS, MAX_LINKS_PER_SKILL, MAX_SESSION_SIZE, skillLocks, START_NODE, TIERS } from "@halolesson/shared";
 import { db } from "./db";
 
 // The skill map of a subject: regions (stored as units), skills and the links
@@ -95,6 +95,10 @@ export interface SkillFields {
   // Skill settings: questions per practice session, and hearts per session.
   sessionSize?: unknown;
   hearts?: unknown;
+  // Markdown the learner can open while practising, and how often per session
+  // (null: the default for the session size, 0: never).
+  cheatsheet?: unknown;
+  cheatsheetUses?: unknown;
 }
 
 function regionFor(userId: string, subjectId: string, unitId: unknown, near: string[]): string {
@@ -125,12 +129,66 @@ function checkSetting(value: unknown, label: string, max: number): number | unde
   return value;
 }
 
-// Session size and hearts, shared by every way of creating or editing a skill.
-export function setSkillSettings(skillId: string, fields: Pick<SkillFields, "sessionSize" | "hearts">): void {
+function checkCheatsheet(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") throw new Error("Cheatsheet must be text");
+  if (value.length > MAX_CHEATSHEET_LENGTH) throw new Error(`Cheatsheet must be ${MAX_CHEATSHEET_LENGTH} characters or fewer`);
+  return value;
+}
+
+// null puts the uses back to the default for the session size.
+function checkCheatsheetUses(value: unknown): number | null | undefined {
+  if (value === undefined || value === null) return value;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > MAX_SESSION_SIZE) throw new Error(`Cheatsheet uses must be a whole number from 0 to ${MAX_SESSION_SIZE}, or null for the default`);
+  return value;
+}
+
+// Session size, hearts and cheatsheet, shared by every way of creating or editing a skill.
+export function setSkillSettings(skillId: string, fields: Pick<SkillFields, "sessionSize" | "hearts" | "cheatsheet" | "cheatsheetUses">): void {
   const sessionSize = checkSetting(fields.sessionSize, "Questions per session", MAX_SESSION_SIZE);
   const hearts = checkSetting(fields.hearts, "Hearts", MAX_HEARTS);
+  const cheatsheet = checkCheatsheet(fields.cheatsheet);
+  const cheatsheetUses = checkCheatsheetUses(fields.cheatsheetUses);
   if (sessionSize !== undefined) db.run("UPDATE skills SET session_size = ? WHERE id = ?", [sessionSize, skillId]);
   if (hearts !== undefined) db.run("UPDATE skills SET hearts = ? WHERE id = ?", [hearts, skillId]);
+  if (cheatsheet !== undefined) db.run("UPDATE skills SET cheatsheet = ? WHERE id = ?", [cheatsheet, skillId]);
+  if (cheatsheetUses !== undefined) db.run("UPDATE skills SET cheatsheet_uses = ? WHERE id = ?", [cheatsheetUses, skillId]);
+}
+
+// Edits the cheatsheet in place, like a text editor's tools, so an agent never
+// has to resend the whole sheet: `append` adds to the end, `find` + `replace`
+// swaps text (find must match exactly once unless replaceAll; an empty
+// replace deletes it).
+export function editCheatsheet(userId: string, skillId: string, edit: { append?: unknown; find?: unknown; replace?: unknown; replaceAll?: unknown }): { subjectId: string; length: number; replaced?: number } {
+  const { subjectId } = ownedGraphSkill(userId, skillId);
+  const current = db.query<{ cheatsheet: string }, [string]>("SELECT cheatsheet FROM skills WHERE id = ?").get(skillId)!.cheatsheet;
+  const appending = edit.append !== undefined;
+  if (appending === (edit.find !== undefined)) throw new Error("Give either append, or find and replace");
+  let next: string;
+  let replaced: number | undefined;
+  if (appending) {
+    if (typeof edit.append !== "string" || !edit.append.trim()) throw new Error("append must be the text to add");
+    // New text starts on its own line, set off from what is there.
+    next = current ? `${current.replace(/\s+$/, "")}\n\n${edit.append.replace(/^\n+/, "")}` : edit.append;
+  } else {
+    if (typeof edit.find !== "string" || !edit.find || typeof edit.replace !== "string") throw new Error("find must be the exact text to change and replace its new text (empty to delete)");
+    if (edit.replaceAll !== undefined && typeof edit.replaceAll !== "boolean") throw new Error("replaceAll must be true or false");
+    const found = current.split(edit.find).length - 1;
+    if (found === 0) throw new Error("find text not found in the cheatsheet. Read the skill for its current text");
+    if (found > 1 && edit.replaceAll !== true) throw new Error(`find text matches ${found} places. Add more surrounding text to make it unique, or set replaceAll`);
+    next = current.split(edit.find).join(edit.replace);
+    replaced = found;
+  }
+  setSkillSettings(skillId, { cheatsheet: next });
+  return { subjectId, length: next.length, ...(replaced !== undefined ? { replaced } : {}) };
+}
+
+// Throws on a bad setting, so a request is checked before anything is written.
+function checkSkillSettings(fields: SkillFields): void {
+  checkSetting(fields.sessionSize, "Questions per session", MAX_SESSION_SIZE);
+  checkSetting(fields.hearts, "Hearts", MAX_HEARTS);
+  checkCheatsheet(fields.cheatsheet);
+  checkCheatsheetUses(fields.cheatsheetUses);
 }
 
 // `linkTo` links the new skill to these skills of the same subject.
@@ -143,8 +201,7 @@ export function createSkill(userId: string, subjectId: string, fields: SkillFiel
   const linkTo = (fields.linkTo ?? []) as string[];
   const unitId = regionFor(userId, subjectId, fields.unitId, linkTo);
   checkRegionRoom(unitId);
-  checkSetting(fields.sessionSize, "Questions per session", MAX_SESSION_SIZE);
-  checkSetting(fields.hearts, "Hearts", MAX_HEARTS);
+  checkSkillSettings(fields);
   const id = crypto.randomUUID();
   db.run("INSERT INTO skills (id, unit_id, title, description, position, is_start, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)", [
     id, unitId, title, description, nextPosition("skills", "unit_id", unitId), start ? 1 : 0, new Date().toISOString(),
@@ -159,8 +216,7 @@ export function updateSkill(userId: string, skillId: string, fields: SkillFields
   const current = db.query<{ title: string; description: string }, [string]>("SELECT title, description FROM skills WHERE id = ?").get(skillId)!;
   const title = fields.title === undefined ? current.title : text(fields.title, "Skill name", 120, true);
   const description = fields.description === undefined ? current.description : text(fields.description, "Skill description", 500);
-  checkSetting(fields.sessionSize, "Questions per session", MAX_SESSION_SIZE);
-  checkSetting(fields.hearts, "Hearts", MAX_HEARTS);
+  checkSkillSettings(fields);
   const unitId = fields.unitId === undefined ? currentUnit : regionFor(userId, subjectId, fields.unitId, []);
   if (unitId !== currentUnit) checkRegionRoom(unitId);
   db.run("UPDATE skills SET title = ?, description = ?, unit_id = ? WHERE id = ?", [title, description, unitId, skillId]);
@@ -246,7 +302,7 @@ export function isSkillLocked(userId: string, skillId: string): boolean {
 // the map's structure with the one stored at the last layout.
 
 // Bump to relayout every subject after changing the algorithm.
-const LAYOUT_VERSION = 5;
+const LAYOUT_VERSION = 6;
 
 interface LayoutNode {
   id: string;
@@ -267,11 +323,27 @@ function random(seed: string) {
   };
 }
 
-export function computeLayout(seed: string, nodes: LayoutNode[], links: Array<[number, number]>, regionCount: number): void {
+// `anchor` (the start flag's index) is the map's fixed centre of gravity: it
+// stays at 0,0 and the faint global pull draws everything toward it.
+export function computeLayout(seed: string, nodes: LayoutNode[], links: Array<[number, number]>, regionCount: number, anchor = -1): void {
   const n = nodes.length;
   if (n === 0) return;
   const k = MAP_SPACING;
   const rand = random(seed);
+  const pinned = nodes[anchor];
+  const fresh = nodes.every((node) => !node.placed);
+  if (pinned) {
+    // Shift the existing map so the anchor is at the origin, then hold it there.
+    const shiftX = pinned.placed ? pinned.x : 0;
+    const shiftY = pinned.placed ? pinned.y : 0;
+    for (const node of nodes) {
+      node.x -= shiftX;
+      node.y -= shiftY;
+    }
+    pinned.x = 0;
+    pinned.y = 0;
+    pinned.placed = true;
+  }
   const neighbours = nodes.map(() => [] as number[]);
   for (const [a, b] of links) {
     neighbours[a]!.push(b);
@@ -280,8 +352,7 @@ export function computeLayout(seed: string, nodes: LayoutNode[], links: Array<[n
 
   // Place new skills: next to their placed neighbours, else around their
   // region's placed skills, else on a ring of region centres.
-  const fresh = nodes.every((node) => !node.placed);
-  const ring = Math.sqrt(n) * k * 0.6;
+  const ring =Math.sqrt(n) * k * 0.6;
   const regionHome = Array.from({ length: regionCount }, (_, region) => {
     const angle = (region / Math.max(regionCount, 1)) * Math.PI * 2 - Math.PI / 2;
     return regionCount === 1 ? { x: 0, y: 0 } : { x: Math.cos(angle) * ring, y: Math.sin(angle) * ring };
@@ -363,7 +434,7 @@ export function computeLayout(seed: string, nodes: LayoutNode[], links: Array<[n
       dy[b] += (oy / distance) * force;
     }
     // Each region pulls its skills toward its centre; a faint pull to the
-    // middle keeps unlinked islands from drifting off.
+    // origin (the anchor, when there is one) keeps unlinked islands from drifting off.
     const sums = Array.from({ length: regionCount }, () => ({ x: 0, y: 0, count: 0 }));
     for (const node of nodes) {
       const sum = sums[node.region]!;
@@ -378,7 +449,7 @@ export function computeLayout(seed: string, nodes: LayoutNode[], links: Array<[n
     });
     nodes.forEach((node, index) => {
       const length = Math.hypot(dx[index]!, dy[index]!);
-      if (length === 0) return;
+      if (length === 0 || index === anchor) return;
       const move = Math.min(length, heat);
       node.x += (dx[index]! / length) * move;
       node.y += (dy[index]! / length) * move;
@@ -412,14 +483,16 @@ export function computeLayout(seed: string, nodes: LayoutNode[], links: Array<[n
     if (!moved) break;
   }
 
-  // Centre the map on 0,0 and round.
+  // Put the anchor (else the middle of the map) on 0,0 and round.
   const minX = Math.min(...nodes.map((node) => node.x));
   const maxX = Math.max(...nodes.map((node) => node.x));
   const minY = Math.min(...nodes.map((node) => node.y));
   const maxY = Math.max(...nodes.map((node) => node.y));
+  const originX = pinned ? pinned.x : (minX + maxX) / 2;
+  const originY = pinned ? pinned.y : (minY + maxY) / 2;
   for (const node of nodes) {
-    node.x = Math.round(node.x - (minX + maxX) / 2);
-    node.y = Math.round(node.y - (minY + maxY) / 2);
+    node.x = Math.round(node.x - originX);
+    node.y = Math.round(node.y - originY);
   }
 }
 
@@ -453,7 +526,7 @@ export function ensureLayout(subjectId: string): void {
     nodes.push({ id: START_NODE, region: nodes[index.get(starts[0]!)!]!.region, x: stored.start_x ?? 0, y: stored.start_y ?? 0, placed: stored.start_x !== null && stored.start_y !== null });
     for (const id of starts) pairs.push([flag, index.get(id)!]);
   }
-  computeLayout(subjectId, nodes, pairs, regions.length);
+  computeLayout(subjectId, nodes, pairs, regions.length, flag);
   const flagNode = flag >= 0 ? nodes[flag]! : null;
   db.transaction(() => {
     for (const node of nodes) if (node !== flagNode) db.run("UPDATE skills SET x = ?, y = ? WHERE id = ?", [node.x, node.y, node.id]);

@@ -1,4 +1,4 @@
-import { libraryStates, TRASH_RETENTION_DAYS, type Folder, type ItemKind, type ItemState, type Library } from "@halolesson/shared";
+import { isSubjectIcon, libraryStates, TRASH_RETENTION_DAYS, type Folder, type SubjectIcon, type ItemKind, type ItemState, type Library } from "@halolesson/shared";
 import { db } from "./db";
 import { listSubjects, nextPosition } from "./subjects";
 
@@ -10,6 +10,7 @@ interface FolderRow {
   parent_id: string | null;
   name: string;
   color: string;
+  icon: SubjectIcon | null;
   position: number;
   archived_at: string | null;
   deleted_at: string | null;
@@ -23,6 +24,7 @@ function toFolder(row: FolderRow): Folder {
     parentId: row.parent_id,
     name: row.name,
     color: row.color,
+    icon: row.icon,
     position: row.position,
     archivedAt: row.archived_at,
     deletedAt: row.deleted_at,
@@ -82,25 +84,33 @@ function checkFolderFields(name: string, color: string): { name: string; color: 
   return { name, color };
 }
 
-export function createFolder(userId: string, name: string, color = "#7c5cff", parentId: string | null = null): Folder {
+function checkFolderIcon(icon: unknown): SubjectIcon | null {
+  if (icon === null || icon === undefined) return null;
+  if (!isSubjectIcon(icon)) throw new Error("Choose a valid folder icon");
+  return icon;
+}
+
+export function createFolder(userId: string, name: string, color = "#7c5cff", parentId: string | null = null, icon: unknown = null): Folder {
   const fields = checkFolderFields(name, color);
+  const folderIcon = checkFolderIcon(icon);
   if (parentId) ownedFolder(userId, parentId);
   if (db.query<{ count: number }, [string]>("SELECT COUNT(*) AS count FROM folders WHERE user_id = ?").get(userId)!.count >= MAX_FOLDERS) {
     throw new Error(`At most ${MAX_FOLDERS} folders per account`);
   }
   const now = new Date().toISOString();
   const id = crypto.randomUUID();
-  db.run("INSERT INTO folders (id, user_id, parent_id, name, color, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [
-    id, userId, parentId, fields.name, fields.color, nextPosition(userId, parentId), now, now,
+  db.run("INSERT INTO folders (id, user_id, parent_id, name, color, icon, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+    id, userId, parentId, fields.name, fields.color, folderIcon, nextPosition(userId, parentId), now, now,
   ]);
   return toFolder(ownedFolder(userId, id));
 }
 
-// Partial edit: fields left out keep their value.
-export function updateFolder(userId: string, folderId: string, patch: { name?: string; color?: string }): Folder {
+// Partial edit: fields left out keep their value; icon null resets to the plain folder glyph.
+export function updateFolder(userId: string, folderId: string, patch: { name?: string; color?: string; icon?: unknown }): Folder {
   const current = ownedFolder(userId, folderId);
   const fields = checkFolderFields(patch.name ?? current.name, patch.color ?? current.color);
-  db.run("UPDATE folders SET name = ?, color = ?, updated_at = ? WHERE id = ?", [fields.name, fields.color, new Date().toISOString(), folderId]);
+  const icon = patch.icon === undefined ? current.icon : checkFolderIcon(patch.icon);
+  db.run("UPDATE folders SET name = ?, color = ?, icon = ?, updated_at = ? WHERE id = ?", [fields.name, fields.color, icon, new Date().toISOString(), folderId]);
   return toFolder(ownedFolder(userId, folderId));
 }
 

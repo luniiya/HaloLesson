@@ -112,6 +112,15 @@
     @apply flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-black uppercase tracking-wide text-wolf transition-colors hover:bg-eel;
   }
 
+  /* Sidebar search: reads as a field, not a tab. */
+  .search-bar {
+    @apply flex items-center gap-2.5 rounded-xl border-2 border-swan bg-eel px-3 py-2 text-sm text-wolf transition-colors hover:border-wolf;
+  }
+
+  .sidebar-collapsed .sidebar .search-bar {
+    @apply justify-center px-0;
+  }
+
   .nav-item-active {
     @apply border-2 border-secondary bg-secondary-pale text-secondary;
   }
@@ -241,6 +250,29 @@
     filter: drop-shadow(0 2px 0 var(--level-dark));
   }
 
+  /* Medal skills (gold, silver, copper) look like a coin instead of a plastic
+     button: a lighter rim around an inner disc, diagonal light streaks in place
+     of the round gloss, and a pale icon with a darker offset shadow. Colors
+     come from --level / --level-dark, so every metal shares one recipe. */
+  .level-coin .level-face {
+    background: color-mix(in oklab, var(--level) 72%, white);
+    color: color-mix(in oklab, var(--level) 22%, white);
+  }
+
+  .level-coin .level-face::before {
+    inset: 9%;
+    height: auto;
+    overflow: hidden;
+    border-radius: 50%;
+    background:
+      linear-gradient(135deg, transparent 0 34%, rgb(255 255 255 / 30%) 34% 47%, transparent 47% 53%, rgb(255 255 255 / 18%) 53% 59%, transparent 59%),
+      var(--level);
+  }
+
+  .level-coin .level-face svg {
+    filter: drop-shadow(0 3px 0 var(--level-dark));
+  }
+
   .level:hover .level-button {
     filter: brightness(1.07);
     transform: translateY(-3px);
@@ -328,6 +360,11 @@
     @apply outline-3 outline-offset-2 outline-dashed outline-secondary;
   }
 
+  /* Where a dragged circle lands when dropped between two others. */
+  .orbit-gap {
+    @apply pointer-events-none absolute z-20 size-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-4 border-secondary bg-surface shadow-lg;
+  }
+
   .library-dragging {
     @apply cursor-grabbing select-none;
   }
@@ -393,6 +430,17 @@
     animation: orbit-branch 380ms cubic-bezier(0.34, 1.4, 0.64, 1) both;
   }
 
+  /* Closing a folder: its circles slide back into it and fade, then unmount. */
+  .orbit-child.orbit-leaving,
+  .orbit-empty.orbit-leaving {
+    @apply pointer-events-none;
+    animation: orbit-leave 260ms cubic-bezier(0.5, 0, 0.75, 0) both;
+  }
+
+  .orbit-branches line.orbit-leaving-line {
+    animation: orbit-fade-out 260ms ease-in both;
+  }
+
   .orbit-child .subject-node {
     --level-w: 4.75rem;
     --level-h: 4.25rem;
@@ -429,6 +477,14 @@
     from { left: var(--from-x); top: var(--from-y); scale: 0.3; opacity: 0; }
   }
 
+  @keyframes orbit-leave {
+    to { left: var(--from-x); top: var(--from-y); scale: 0.3; opacity: 0; }
+  }
+
+  @keyframes orbit-fade-out {
+    to { opacity: 0; }
+  }
+
   @keyframes orbit-fade {
     from { opacity: 0; }
   }
@@ -436,6 +492,7 @@
   @media (prefers-reduced-motion: reduce) {
     .orbit-world, .orbit-spill { transition: none; }
     .orbit-child, .orbit-empty, .orbit-branches line { animation: none; }
+    .orbit-leaving, .orbit-leaving-line { display: none; }
   }
 
   .orbit-speck {
@@ -490,16 +547,17 @@
     --ledge: 7px;
   }
 
-  .settings-tabs {
-    @apply flex gap-1 border-b-2 border-swan;
+  /* Segmented tabs inside dialogs (edit subject). */
+  .dialog-tabs {
+    @apply grid grid-flow-col auto-cols-fr gap-1 rounded-2xl bg-eel p-1;
   }
 
-  .settings-tab {
-    @apply -mb-0.5 border-b-2 border-transparent px-3 py-2 text-sm font-extrabold text-wolf hover:text-ink;
+  .dialog-tab {
+    @apply flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-sm font-extrabold text-wolf transition-colors hover:text-ink;
   }
 
-  .settings-tab[aria-selected="true"] {
-    @apply border-secondary text-secondary;
+  .dialog-tab[aria-selected="true"] {
+    @apply bg-surface text-secondary shadow-[0_2px_0_var(--color-swan)];
   }
 
   .skill-tiers {
@@ -568,6 +626,97 @@
   /* KaTeX: display math gets its own line and scrolls sideways when too wide. */
   .math-display {
     @apply my-2 block overflow-x-auto overflow-y-hidden;
+  }
+
+  /* A soft, rounded scrollbar: a pill thumb on an invisible track that stops short
+     of the corners, so it follows the rounding of the card it scrolls in. */
+  .scroll-soft {
+    scrollbar-gutter: stable;
+  }
+  .scroll-soft::-webkit-scrollbar {
+    width: 1.25rem;
+  }
+  .scroll-soft::-webkit-scrollbar-track {
+    background: transparent;
+    margin-block: 1rem;
+  }
+  .scroll-soft::-webkit-scrollbar-thumb {
+    min-height: 3rem;
+    border: 0.4rem solid transparent;
+    border-radius: 999px;
+    background: var(--color-swan);
+    background-clip: content-box;
+  }
+  .scroll-soft::-webkit-scrollbar-thumb:hover,
+  .scroll-soft::-webkit-scrollbar-thumb:active {
+    background: var(--color-hare);
+    background-clip: content-box;
+  }
+  /* Firefox has no pseudo-elements: thin, same colours. */
+  @supports not selector(::-webkit-scrollbar) {
+    .scroll-soft {
+      scrollbar-width: thin;
+      scrollbar-color: var(--color-swan) transparent;
+    }
+  }
+
+  /* Cheatsheet text (markdown). */
+  .markdown {
+    @apply text-sm font-semibold leading-7 text-ink;
+  }
+  .markdown > :first-child { @apply mt-0; }
+  .markdown h1, .markdown h2, .markdown h3, .markdown h4 { @apply mb-2 mt-5 font-black leading-tight; }
+  .markdown h1 { @apply text-2xl; }
+  .markdown h2 { @apply text-xl; }
+  .markdown h3 { @apply text-lg; }
+  .markdown h4 { @apply text-base; }
+  .markdown p, .markdown ul, .markdown ol, .markdown pre, .markdown blockquote, .markdown .markdown-table { @apply my-3; }
+  .markdown ul { @apply list-disc pl-6; }
+  .markdown ol { @apply list-decimal pl-6; }
+  .markdown li > ul, .markdown li > ol { @apply my-1; }
+  .markdown code { @apply rounded-md bg-eel px-1.5 py-0.5 font-mono text-[0.85em]; }
+  .markdown pre { @apply overflow-x-auto rounded-xl bg-eel p-3; }
+  .markdown pre code { @apply bg-transparent p-0; }
+  .markdown blockquote { @apply border-l-4 border-swan pl-4 text-wolf; }
+  .markdown hr { @apply my-5 border-swan; }
+  .markdown a { @apply font-bold text-secondary underline; }
+  .markdown .markdown-table { @apply overflow-x-auto; }
+  .markdown table { @apply w-full border-collapse text-left; }
+  .markdown th, .markdown td { @apply border-2 border-swan px-3 py-1.5; }
+  .markdown th { @apply bg-eel font-black; }
+  /* Code blocks keep one size and weight wherever they sit (even in a big bold prompt). */
+  .markdown pre { @apply text-sm font-medium leading-6; }
+  .markdown-inline code { @apply rounded-md bg-eel px-1.5 py-0.5 font-mono text-[0.85em]; }
+
+  /* Exercise text in practice: the prompt is the page title, the explanation sits in the feedback banner. */
+  .practice-prompt { @apply text-2xl font-black leading-tight text-inherit sm:text-3xl; }
+  .practice-explanation { @apply leading-6 text-inherit; }
+  .practice-prompt > :last-child, .practice-explanation > :last-child { @apply mb-0; }
+  .practice-prompt p, .practice-explanation p { white-space: pre-line; }
+
+  /* Syntax highlighting (highlight.js classes), GitHub's light and dark palettes. */
+  .code-block {
+    --code-comment: #6e7781; --code-keyword: #cf222e; --code-string: #0a3069; --code-number: #0550ae;
+    --code-title: #8250df; --code-type: #953800; --code-meta: #116329; --code-deletion: #82071e;
+  }
+  .dark .code-block {
+    --code-comment: #8b949e; --code-keyword: #ff7b72; --code-string: #a5d6ff; --code-number: #79c0ff;
+    --code-title: #d2a8ff; --code-type: #ffa657; --code-meta: #7ee787; --code-deletion: #ffa198;
+  }
+  .code-block .hljs-comment, .code-block .hljs-quote { color: var(--code-comment); font-style: italic; }
+  .code-block .hljs-keyword, .code-block .hljs-selector-tag, .code-block .hljs-doctag, .code-block .hljs-template-tag, .code-block .hljs-meta .hljs-keyword { color: var(--code-keyword); }
+  .code-block .hljs-string, .code-block .hljs-regexp, .code-block .hljs-meta .hljs-string, .code-block .hljs-char\.escape_ { color: var(--code-string); }
+  .code-block .hljs-number, .code-block .hljs-literal, .code-block .hljs-variable, .code-block .hljs-template-variable, .code-block .hljs-attr, .code-block .hljs-attribute,
+  .code-block .hljs-selector-attr, .code-block .hljs-selector-class, .code-block .hljs-selector-id, .code-block .hljs-operator { color: var(--code-number); }
+  .code-block .hljs-title, .code-block .hljs-section { color: var(--code-title); }
+  .code-block .hljs-type, .code-block .hljs-built_in, .code-block .hljs-title.class_, .code-block .hljs-variable.language_ { color: var(--code-type); }
+  .code-block .hljs-meta, .code-block .hljs-symbol, .code-block .hljs-bullet, .code-block .hljs-name, .code-block .hljs-tag, .code-block .hljs-addition { color: var(--code-meta); }
+  .code-block .hljs-deletion { color: var(--code-deletion); }
+  .code-block .hljs-emphasis { font-style: italic; }
+  .code-block .hljs-strong { font-weight: 700; }
+
+  .practice-cheatsheet {
+    @apply flex items-center gap-1 rounded-lg px-2 py-1 text-lg font-black text-secondary hover:bg-secondary-pale disabled:cursor-not-allowed disabled:text-hare disabled:hover:bg-transparent;
   }
 
   .practice-hearts {
@@ -906,11 +1055,6 @@
     @apply min-w-0 border-b-4 px-0;
   }
 
-  .color-green { background: #58cc02; }
-  .color-blue { background: #1cb0f6; }
-  .color-purple { background: #ce82ff; }
-  .color-orange { background: #ff9600; }
-  .color-red { background: #ff4b4b; }
 }
 
 @layer components {

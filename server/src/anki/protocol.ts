@@ -112,7 +112,7 @@ export class SyncClient {
         "anki-sync": JSON.stringify({ v: SYNC_VERSION, k: this.hostKey, c: CLIENT_SHORT, s: this.sessionKey }),
         "content-type": "application/octet-stream",
       },
-      body: Bun.zstdCompressSync(new TextEncoder().encode(JSON.stringify(payload))),
+      body: Bun.zstdCompressSync(new TextEncoder().encode(JSON.stringify(payload))) as BodyInit,
       signal: AbortSignal.timeout(this.timeoutMs),
     });
     if (response.status === 308 && redirects > 0) {

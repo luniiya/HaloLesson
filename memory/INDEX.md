@@ -57,3 +57,6 @@
 - [Docker](halolesson/docker.md) — Dockerfile + compose like recoral, all data in /data (bind mount ./docker-data), GHCR workflow
 - [Search bar](halolesson/search-bar.md) — Ctrl/Cmd+K popup over library, pages and Anki decks; UI-only by the user's say-so
 - [Exercise answer types](halolesson/exercise-answer-types.md) — order, match, fill_blanks added; one module server/src/exercises.ts
+- [Colors, levels, coin](halolesson/subject-colors-levels-coin.md) — 15 color presets, level label renames, gold coin skills, host bun runs only via docker
+- [Cheatsheets](halolesson/cheatsheets.md) — per-skill markdown cheatsheet, limited openings per session
+- [Code blocks](halolesson/code-blocks.md) — highlight.js fenced code in cheatsheets + exercise text; host bun crashes, use docker bun

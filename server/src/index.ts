@@ -30,7 +30,7 @@ import { agentFromRequest, createAgentToken, listAgentTokens, RateLimitError, re
 import { buildExport, checkImportOptions, getExportStats, importSubjects, parseImport, previewImport } from "./dataExport";
 import { readUpload, toHalolesson } from "./halolessonFile";
 import { eventStream, libraryChanged } from "./events";
-import { answerSession, getSession, quitSession, startSession } from "./practice";
+import { answerSession, getSession, openCheatsheet, quitSession, startSession } from "./practice";
 import { skillInsight } from "./recommender";
 import { searchLibrary } from "./search";
 import { getSettings, updateSettings } from "./settings";
@@ -127,7 +127,7 @@ function downloadName(name: string): string {
 }
 
 function halolessonDownload(file: ExportFile, filename: string) {
-  return new Response(toHalolesson(file), {
+  return new Response(toHalolesson(file) as BodyInit, {
     headers: { "Content-Type": "application/zip", "Content-Disposition": `attachment; filename="${filename}"` },
   });
 }
@@ -535,10 +535,10 @@ const server = Bun.serve({
       },
     },
     "/api/folders": {
-      POST: (req) => libraryWrite(req, (userId, input) => createFolder(userId, stringField(input.name), optionalString(input.color), optionalId(input.parentId)), 201),
+      POST: (req) => libraryWrite(req, (userId, input) => createFolder(userId, stringField(input.name), optionalString(input.color), optionalId(input.parentId), input.icon), 201),
     },
     "/api/folders/:id": {
-      PATCH: (req) => libraryWrite(req, (userId, input) => updateFolder(userId, req.params.id, { name: optionalString(input.name), color: optionalString(input.color) })),
+      PATCH: (req) => libraryWrite(req, (userId, input) => updateFolder(userId, req.params.id, { name: optionalString(input.name), color: optionalString(input.color), icon: input.icon })),
     },
     "/api/library/move": {
       POST: (req) =>
@@ -651,6 +651,15 @@ const server = Bun.serve({
       } catch (error) {
         return errorResponse(error);
       }
+    },
+    "/api/sessions/:id/cheatsheet": {
+      POST: (req) => {
+        try {
+          return Response.json(openCheatsheet(requireUser(req).id, req.params.id));
+        } catch (error) {
+          return errorResponse(error);
+        }
+      },
     },
     "/api/sessions/:id/quit": {
       POST: (req) => {

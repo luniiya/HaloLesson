@@ -50,7 +50,7 @@ export function fakeServer(path: string, account = { username: "tester", passwor
     }
   };
   const reply = (value: unknown, status = 200) =>
-    new Response(status === 200 ? Bun.zstdCompressSync(new TextEncoder().encode(JSON.stringify(value))) : String(value), { status });
+    new Response((status === 200 ? Bun.zstdCompressSync(new TextEncoder().encode(JSON.stringify(value))) : String(value)) as BodyInit, { status });
 
   const handleMedia = (method: string, body: Record<string, unknown>) => {
     switch (method) {
@@ -75,7 +75,7 @@ export function fakeServer(path: string, account = { username: "tester", passwor
           meta[index] = name;
         }
         files._meta = strToU8(JSON.stringify(meta));
-        return new Response(Bun.zstdCompressSync(zipSync(files)));
+        return new Response(Bun.zstdCompressSync(zipSync(files)) as BodyInit);
       }
       default:
         return reply(`unknown media method ${method}`, 404);
@@ -98,7 +98,7 @@ export function fakeServer(path: string, account = { username: "tester", passwor
           // Like Anki: serving a download bumps the usn and mod.
           db.run("UPDATE col SET usn = usn + 1, mod = mod + 1");
           db.close();
-          return new Response(Bun.zstdCompressSync(readFileSync(path)));
+          return new Response(Bun.zstdCompressSync(readFileSync(path)) as BodyInit);
         }
         case "start": {
           backup = `${path}.backup`;

@@ -19,3 +19,5 @@ Built:
 *(as of 2026-11-07)* User: hovering shouldn't lift the flag ("it would fall"). It no longer moves up; instead the cloth (`.start-flag-cloth`) waves from the pole on hover with a `flag-wave` keyframe, which is off under reduced motion.
 
 *(as of 2026-11-07)* Links still showed a little through the ring's top gap, so NODE_EDGE is now 58+4+6 = 68px, leaving a small gap before the ring.
+
+- The start flag is the layout's fixed centre of gravity: `computeLayout(..., anchor)` pins it at 0,0 (existing maps are shifted so it lands there, not reshuffled) and the faint global pull draws every skill toward it. Before, the "centre" was just the middle of the map's bounding box and moved around. LAYOUT_VERSION 6. *(as of 2026-11-11)*

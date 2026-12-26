@@ -84,8 +84,26 @@ export interface Settings {
   requireEmail: boolean;
 }
 
-export const SUBJECT_COLORS = ["green", "blue", "purple", "orange", "red"] as const;
-export type SubjectColor = (typeof SUBJECT_COLORS)[number];
+// Each preset: [main, dark edge, light highlight, default gradient end].
+export const SUBJECT_COLOR_INFO = {
+  green: ["#58cc02", "#46a302", "#89e219", "#1cb0f6"],
+  lime: ["#a3d60c", "#82ab0a", "#c4ea4d", "#58cc02"],
+  teal: ["#12b5a5", "#0e8f82", "#5fd8cb", "#1cb0f6"],
+  cyan: ["#22c9e8", "#1a9fb8", "#76e0f3", "#7c5cff"],
+  blue: ["#1cb0f6", "#1899d6", "#66d4ff", "#ce82ff"],
+  indigo: ["#4f6cf5", "#3d54c4", "#8fa3fa", "#ce82ff"],
+  purple: ["#ce82ff", "#a560d8", "#e2b0ff", "#ff4b4b"],
+  magenta: ["#d946c8", "#ac37a0", "#eb8bdf", "#ff9600"],
+  pink: ["#ff6fae", "#cc588b", "#ffa3cb", "#ce82ff"],
+  red: ["#ff4b4b", "#cc3b3b", "#ff8585", "#ce82ff"],
+  coral: ["#ff7a59", "#cc6247", "#ffa994", "#ffc800"],
+  orange: ["#ff9600", "#cc7a00", "#ffbe45", "#ff4b4b"],
+  yellow: ["#ffc800", "#cc9f00", "#ffdd57", "#ff9600"],
+  brown: ["#a5703f", "#845a32", "#c99a6e", "#ff9600"],
+  slate: ["#7a8a99", "#62707d", "#a9b6c2", "#1cb0f6"],
+} as const satisfies Record<string, readonly [string, string, string, string]>;
+export type SubjectColor = keyof typeof SUBJECT_COLOR_INFO;
+export const SUBJECT_COLORS = Object.keys(SUBJECT_COLOR_INFO) as SubjectColor[];
 
 // Names of the icons a subject can wear; the web app maps each to a glyph.
 export const SUBJECT_ICONS = [
@@ -127,9 +145,9 @@ export const LEVEL_LABELS = [
   "Learning the basics",
   "Mid",
   "Okay",
-  "Decent",
   "Confident",
   "Very good",
+  "Excellent",
   "Brilliant",
   "The best",
 ] as const;
@@ -181,6 +199,8 @@ export interface Folder {
   name: string;
   // Hex like "#7c5cff".
   color: string;
+  // null means the plain folder glyph.
+  icon: SubjectIcon | null;
   position: number;
   archivedAt: string | null;
   deletedAt: string | null;
@@ -250,6 +270,12 @@ export interface Skill {
   // Skill settings: questions per session and hearts per session.
   sessionSize: number;
   hearts: number;
+  // Markdown (with LaTeX math) the learner may open during practice. Empty
+  // until the user asks for one: it is never written when a skill is created.
+  cheatsheet: string;
+  // Times per session the cheatsheet can be opened; null = the default for the
+  // session size (see cheatsheetUsesFor).
+  cheatsheetUses: number | null;
   // Exercises in each tier's pool, in TIERS order.
   tierCounts: number[];
   // Where the skill sits on the subject map, in map units (MAP_SPACING apart
@@ -299,6 +325,14 @@ export const DEFAULT_SESSION_SIZE = 10;
 export const MAX_SESSION_SIZE = 50;
 export const DEFAULT_HEARTS = 3;
 export const MAX_HEARTS = 10;
+export const MAX_CHEATSHEET_LENGTH = 20_000;
+// Unless a skill sets it, the cheatsheet can be opened once per this many questions (rounded up).
+export const CHEATSHEET_QUESTIONS_PER_USE = 3;
+
+// How often the cheatsheet can be opened in a session of `sessionSize` questions.
+export function cheatsheetUsesFor(sessionSize: number, uses: number | null): number {
+  return uses ?? Math.ceil(sessionSize / CHEATSHEET_QUESTIONS_PER_USE);
+}
 
 // Clearing Expert makes a skill gold. Without another Expert clear it fades:
 // silver after MEDAL_SILVER_DAYS, copper after MEDAL_COPPER_DAYS.
@@ -390,6 +424,10 @@ export interface PracticeSession {
   tier: Tier;
   hearts: number;
   heartsLeft: number;
+  // Cheatsheet openings the session allows and has left (0 allowed: the skill
+  // has no cheatsheet, or its uses are set to 0).
+  cheatsheetUses: number;
+  cheatsheetLeft: number;
   status: SessionStatus;
   // Exercises still to answer, in order; the first is the current one.
   queue: PracticeExercise[];
@@ -398,6 +436,13 @@ export interface PracticeSession {
   total: number;
   answered: number;
   correct: number;
+}
+
+// What opening the cheatsheet during a session returns. Opening it again on the
+// same question is free.
+export interface CheatsheetOpening {
+  cheatsheet: string;
+  cheatsheetLeft: number;
 }
 
 export interface AttemptResult {
@@ -480,6 +525,8 @@ export interface ExportSkill {
   links?: string[];
   sessionSize?: number;
   hearts?: number;
+  cheatsheet?: string;
+  cheatsheetUses?: number;
   exercises: ExportExercise[];
   // Older files have stars (0-3) instead of tiersCleared: any star means Easy is cleared.
   progress?: { tiersCleared: number; expertClearedAt: string | null; mastery: number; correctAttempts: number; totalAttempts: number; lastPracticedAt: string | null };
@@ -521,6 +568,8 @@ export interface ExportSubject {
 export interface ExportFolder {
   name: string;
   color: string;
+  // Missing in files made before folders had icons.
+  icon?: SubjectIcon | null;
   parent: number | null;
   position: number;
   archivedAt: string | null;

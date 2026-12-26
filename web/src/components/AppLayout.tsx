@@ -99,12 +99,12 @@ export default function AppLayout() {
         </div>
       </header>
       <aside className="sidebar fixed inset-y-0 left-0 z-30 hidden flex-col border-r-2 border-swan bg-surface md:flex">
-        <div className="px-2 py-2"><Logo compact={collapsed} /></div>
-        <nav className="mt-8 flex flex-col gap-2" aria-label="Main navigation">
-          <button type="button" onClick={() => setSearching(true)} title={collapsed ? `Search (${SEARCH_SHORTCUT})` : undefined} className="nav-item">
-            <IconSearch className="size-6" aria-hidden="true" />
-            <span className={collapsed ? "sr-only" : ""}>Search</span>
-            {!collapsed && <kbd className="ml-auto rounded-md border-2 border-b-4 border-swan px-1.5 py-0.5 text-[11px] font-black normal-case tracking-normal">{SEARCH_SHORTCUT}</kbd>}
+        <div className="px-2 pb-2"><Logo compact={collapsed} /></div>
+        <nav className="flex flex-col gap-2" aria-label="Main navigation">
+          <button type="button" onClick={() => setSearching(true)} title={collapsed ? `Search (${SEARCH_SHORTCUT})` : undefined} className="search-bar">
+            <IconSearch className="size-5 shrink-0" aria-hidden="true" />
+            <span className={collapsed ? "sr-only" : "font-bold"}>Search…</span>
+            {!collapsed && <kbd className="ml-auto rounded-md border-2 border-swan px-1.5 text-[11px] font-black">{SEARCH_SHORTCUT}</kbd>}
           </button>
           <SideLink to="/" end label="Learn" collapsed={collapsed}><BookIcon /></SideLink>
           {anki?.linked && <SideLink to="/flashcards" label="Flashcards" collapsed={collapsed}><IconCards className="size-6" aria-hidden="true" /></SideLink>}

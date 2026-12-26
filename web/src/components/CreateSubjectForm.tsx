@@ -1,18 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { IconX } from "@tabler/icons-react";
-import { SUBJECT_COLORS, type Subject, type SubjectColor, type SubjectIcon, type SubjectType } from "@halolesson/shared";
+import { SUBJECT_COLORS, SUBJECT_COLOR_INFO, type Subject, type SubjectColor, type SubjectIcon, type SubjectType } from "@halolesson/shared";
 import { api } from "$lib/api";
 import Button from "./Button";
+import ColorSwatches, { subjectSwatches } from "./ColorSwatches";
 import IconPicker from "./IconPicker";
 import LevelSlider from "./LevelSlider";
 
-export const defaultGradients: Record<SubjectColor, [string, string]> = {
-  green: ["#58cc02", "#1cb0f6"],
-  blue: ["#1cb0f6", "#ce82ff"],
-  purple: ["#ce82ff", "#ff4b4b"],
-  orange: ["#ff9600", "#ff4b4b"],
-  red: ["#ff4b4b", "#ce82ff"],
-};
+export const defaultGradients = Object.fromEntries(SUBJECT_COLORS.map((name) => [name, [SUBJECT_COLOR_INFO[name][0], SUBJECT_COLOR_INFO[name][3]]])) as Record<SubjectColor, [string, string]>;
 
 interface Props {
   // A tracker has no skill path, so it skips the gradient and asks for a level instead.
@@ -84,14 +79,7 @@ export default function CreateSubjectForm({ type, folderId = null, onCreated, on
           <div className="sm:col-span-2"><IconPicker value={icon} onChange={setIcon} name={name} description={description} /></div>
           <fieldset className="sm:col-span-2">
             <legend className="mb-2 text-sm font-extrabold text-wolf">Color</legend>
-            <div className="flex flex-wrap gap-3">
-              {SUBJECT_COLORS.map((option) => (
-                <label key={option} className={`color-option color-${option} relative ${color === option ? "color-option-selected" : ""}`} title={option}>
-                  <input type="radio" name="color" value={option} checked={color === option} onChange={() => chooseColor(option)} className="absolute inset-0 z-10 m-0 size-full cursor-pointer opacity-0" />
-                  <span className="sr-only">{option}</span>
-                </label>
-              ))}
-            </div>
+            <ColorSwatches options={subjectSwatches} value={color} onChange={(value) => chooseColor(value as SubjectColor)} name="color" />
           </fieldset>
           {isTracker && (
             <div className="sm:col-span-2">

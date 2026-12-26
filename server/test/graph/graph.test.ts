@@ -146,6 +146,20 @@ describe("start flag", () => {
     expect(() => linkSkills(makeUser().id, START_NODE, a)).toThrow("Skill not found");
   });
 
+  test("the flag is the fixed centre of gravity at 0,0", () => {
+    const make = () => Array.from({ length: 40 }, (_, index) => ({ id: String(index), region: index % 3, x: 0, y: 0, placed: false }));
+    const links: Array<[number, number]> = Array.from({ length: 36 }, (_, index) => [index, index + 3]);
+    const nodes = make();
+    computeLayout("seed", nodes, [...links, [39, 0]], 3, 39);
+    expect([nodes[39]!.x, nodes[39]!.y]).toEqual([0, 0]);
+    // Placed maps keep their shape: an existing flag elsewhere is shifted to the origin.
+    const moved = nodes.map((node) => ({ ...node, x: node.x + 500, y: node.y - 300 }));
+    computeLayout("seed", moved, [...links, [39, 0]], 3, 39);
+    expect([moved[39]!.x, moved[39]!.y]).toEqual([0, 0]);
+    const drift = moved.reduce((sum, node, index) => sum + Math.hypot(node.x - nodes[index]!.x, node.y - nodes[index]!.y), 0) / moved.length;
+    expect(drift).toBeLessThan(MAP_SPACING);
+  });
+
   test("agents link skills to the flag with the \"start\" id", () => {
     const user = makeUser();
     const subjectId = run(user.id, { op: "putSubject", subject: { name: "Maths" } }).id as string;

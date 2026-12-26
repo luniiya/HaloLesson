@@ -10,7 +10,7 @@ import { createFolder, getLibrary, moveItem, restoreItem, setArchived, subjectSt
 import { checkStatsOptions, getStats } from "../stats";
 import { checkLevel, getSubject, nextPosition, recordLevel } from "../subjects";
 import { skillInsight } from "../recommender";
-import { linkSkills, MAX_REGIONS_PER_SUBJECT, ownedGraphSkill, MAX_SKILLS_PER_REGION, unlinkSkills, updateSkill } from "../skillGraph";
+import { editCheatsheet, linkSkills, MAX_REGIONS_PER_SUBJECT, ownedGraphSkill, MAX_SKILLS_PER_REGION, unlinkSkills, updateSkill } from "../skillGraph";
 
 const MAX_SUBJECTS = 500;
 const MAX_UNITS_PER_SUBJECT = MAX_REGIONS_PER_SUBJECT;
@@ -85,6 +85,7 @@ export function readLibrary(userId: string) {
       parentId: folder.parentId,
       name: folder.name,
       color: folder.color,
+      icon: folder.icon,
       position: folder.position,
       state: states.get(folder.id),
       ...trashInfo(folder.deletedAt),
@@ -135,6 +136,8 @@ export function readSubject(userId: string, subjectId: string) {
         mastery: skill.mastery,
         sessionSize: skill.sessionSize,
         hearts: skill.hearts,
+        cheatsheet: skill.cheatsheet,
+        cheatsheetUses: skill.cheatsheetUses,
         exercises: exercisesOf(skill.id),
       })),
     })),
@@ -483,8 +486,8 @@ function putSkill(userId: string, input: Record<string, unknown>) {
       return newId;
     });
   }
-  if (input.start !== undefined || input.sessionSize !== undefined || input.hearts !== undefined) {
-    updateSkill(userId, skillId, { start: input.start, sessionSize: input.sessionSize, hearts: input.hearts });
+  if ([input.start, input.sessionSize, input.hearts, input.cheatsheet, input.cheatsheetUses].some((value) => value !== undefined)) {
+    updateSkill(userId, skillId, { start: input.start, sessionSize: input.sessionSize, hearts: input.hearts, cheatsheet: input.cheatsheet, cheatsheetUses: input.cheatsheetUses });
   }
   if (input.linkTo !== undefined) {
     for (const [linkIndex, other] of list(input.linkTo, "skill.linkTo").entries()) linkSkills(userId, skillId, requiredId(other, `skill.linkTo[${linkIndex}]`));
@@ -503,13 +506,15 @@ function putFolder(userId: string, input: Record<string, unknown>) {
   const name = input.name === undefined ? undefined : text(input.name, "folder.name", 80, true);
   const color = input.color === undefined ? undefined : input.color;
   if (color !== undefined && (typeof color !== "string" || !HEX_COLOR.test(color))) throw new AgentError("folder.color must be a hex color like #7c5cff", 400, "INVALID");
+  const icon = input.icon;
+  if (icon !== undefined && icon !== null && !isSubjectIcon(icon)) throw new AgentError(`folder.icon must be null or one of the subject icons (${SUBJECT_ICONS.join(", ")})`, 400, "INVALID");
   let folderId: string;
   if (id) {
-    updateFolder(userId, id, { name, color });
+    updateFolder(userId, id, { name, color, icon });
     folderId = id;
   } else {
     if (name === undefined) throw new AgentError("folder.name is required for a new folder", 400, "INVALID");
-    folderId = createFolder(userId, name, color, parentId ?? null).id;
+    folderId = createFolder(userId, name, color, parentId ?? null, icon).id;
   }
   if (id ? parentId !== undefined || index !== undefined : index !== undefined) {
     const current = db.query<{ parent_id: string | null }, [string]>("SELECT parent_id FROM folders WHERE id = ?").get(folderId)!;
@@ -524,6 +529,16 @@ function itemOp(userId: string, command: Record<string, unknown>, run: (kind: It
   const id = requiredId(command.id, "id");
   run(kind, id);
   return { subjectId: null, result: { id, kind } };
+}
+
+function editSkillCheatsheet(userId: string, command: Record<string, unknown>) {
+  const skillId = requiredId(command.skillId, "skillId");
+  try {
+    const { subjectId, ...result } = editCheatsheet(userId, skillId, command);
+    return { subjectId, result: { id: skillId, ...result } };
+  } catch (error) {
+    throw error instanceof AgentError ? error : new AgentError(error instanceof Error ? error.message : "Could not edit the cheatsheet", 400, "INVALID");
+  }
 }
 
 const linkResult = ({ subjectId }: { subjectId: string }) => ({ subjectId, result: { subjectId } });
@@ -557,10 +572,11 @@ function applyCommand(userId: string, command: Record<string, unknown>) {
     case "deleteUnit": return deleteRecord(userId, "unit", requiredId(command.id, "id"));
     case "deleteSkill": return deleteRecord(userId, "skill", requiredId(command.id, "id"));
     case "importFile": return importFile(userId, command);
+    case "editCheatsheet": return editSkillCheatsheet(userId, command);
     case "linkSkills": return linkResult(linkSkills(userId, requiredId(command.a, "a"), requiredId(command.b, "b")));
     case "unlinkSkills": return linkResult(unlinkSkills(userId, requiredId(command.a, "a"), requiredId(command.b, "b")));
     default:
-      throw new AgentError("command.op must be one of putSubject, putUnit, putSkill, putFolder, moveItem, archiveItem, trashItem, restoreItem, deleteSubject, deleteUnit, deleteSkill, linkSkills, unlinkSkills, importFile", 400, "UNKNOWN_OP");
+      throw new AgentError("command.op must be one of putSubject, putUnit, putSkill, putFolder, moveItem, archiveItem, trashItem, restoreItem, deleteSubject, deleteUnit, deleteSkill, editCheatsheet, linkSkills, unlinkSkills, importFile", 400, "UNKNOWN_OP");
   }
 }
 

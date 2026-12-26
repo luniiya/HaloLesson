@@ -20,8 +20,8 @@ export const libraryApi = {
   archive: (kind: ItemKind, id: string, archived: boolean) => post("/api/library/archive", { kind, id, archived }),
   trash: (kind: ItemKind, id: string) => post("/api/library/trash", { kind, id }),
   restore: (kind: ItemKind, id: string) => post("/api/library/restore", { kind, id }),
-  createFolder: (name: string, parentId: string | null) => post("/api/folders", { name, parentId }),
-  updateFolder: (id: string, fields: { name?: string; color?: string }) => patch(`/api/folders/${id}`, fields),
+  createFolder: (name: string, parentId: string | null, look: { color?: string; icon?: string | null } = {}) => post("/api/folders", { name, parentId, ...look }),
+  updateFolder: (id: string, fields: { name?: string; color?: string; icon?: string | null }) => patch(`/api/folders/${id}`, fields),
   updateSubject: (id: string, fields: { name?: string; description?: string; color?: SubjectColor; gradientStart?: string; gradientEnd?: string; icon?: string | null; level?: number | null; notes?: string; unlockInOrder?: boolean; unlockTier?: Tier }) =>
     patch(`/api/subjects/${id}`, fields),
 };

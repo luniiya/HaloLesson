@@ -73,6 +73,8 @@ export function toHalolesson(file: ExportFile): Uint8Array {
           ...(skill.links?.length ? { links: skill.links } : {}),
           sessionSize: skill.sessionSize,
           hearts: skill.hearts,
+          ...(skill.cheatsheet ? { cheatsheet: skill.cheatsheet } : {}),
+          ...(skill.cheatsheetUses !== undefined ? { cheatsheetUses: skill.cheatsheetUses } : {}),
           exercises: skill.exercises.map(({ attempts: _attempts, ...exercise }) => exercise),
         });
       });

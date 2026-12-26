@@ -194,6 +194,7 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_folders_user ON folders(user_id, parent_id);
 `);
+if (!columnsOf("folders").includes("icon")) db.exec("ALTER TABLE folders ADD COLUMN icon TEXT");
 const librarySubjectColumns = columnsOf("subjects");
 if (!librarySubjectColumns.includes("folder_id")) db.exec("ALTER TABLE subjects ADD COLUMN folder_id TEXT REFERENCES folders(id) ON DELETE CASCADE");
 if (!librarySubjectColumns.includes("position")) db.exec("ALTER TABLE subjects ADD COLUMN position INTEGER NOT NULL DEFAULT 0");
@@ -326,3 +327,10 @@ if (!tierAttemptColumns.includes("retry")) db.exec("ALTER TABLE attempts ADD COL
 
 // The tier (0 easy .. 3 expert) a skill must clear before the skills linked to it open.
 if (!columnsOf("subjects").includes("unlock_tier")) db.exec("ALTER TABLE subjects ADD COLUMN unlock_tier INTEGER NOT NULL DEFAULT 0");
+
+// Cheatsheets: markdown a skill's learner may open during practice, written on
+// request (empty when the skill is made). cheatsheet_uses NULL means the default
+// for the session size. A session counts its openings; cheat_exercise is the
+// question it was last opened on, since reopening on that question is free.
+if (!columnsOf("skills").includes("cheatsheet")) db.exec("ALTER TABLE skills ADD COLUMN cheatsheet TEXT NOT NULL DEFAULT ''; ALTER TABLE skills ADD COLUMN cheatsheet_uses INTEGER");
+if (!columnsOf("practice_sessions").includes("cheat_uses")) db.exec("ALTER TABLE practice_sessions ADD COLUMN cheat_uses INTEGER NOT NULL DEFAULT 0; ALTER TABLE practice_sessions ADD COLUMN cheat_left INTEGER NOT NULL DEFAULT 0; ALTER TABLE practice_sessions ADD COLUMN cheat_exercise TEXT");

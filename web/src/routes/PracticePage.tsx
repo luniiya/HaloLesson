@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { IconHeartBroken, IconHeartFilled, IconStarFilled, IconVolume, IconVolumeOff, IconX } from "@tabler/icons-react";
-import { TIER_LABELS, TIERS, type AttemptResult, type PracticeSession } from "@halolesson/shared";
+import { IconHeartBroken, IconHeartFilled, IconNotes, IconStarFilled, IconVolume, IconVolumeOff, IconX } from "@tabler/icons-react";
+import { TIER_LABELS, TIERS, type AttemptResult, type CheatsheetOpening, type PracticeSession } from "@halolesson/shared";
 import { api } from "$lib/api";
 import { isMuted, play, setMuted } from "$lib/sounds";
 import Button from "../components/Button";
+import CheatsheetDialog from "../components/CheatsheetDialog";
 import { BlanksAnswer, MatchAnswer, OrderAnswer } from "../components/ExerciseAnswer";
-import MathText from "../components/MathText";
+import Markdown, { InlineMarkdown } from "../components/Markdown";
 import { MEDAL_COLORS } from "../components/SkillNode";
 
 // One session on one tier of a skill (?tier=, else the next tier to clear).
@@ -23,6 +24,14 @@ export default function PracticePage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [muted, setMutedState] = useState(isMuted);
+  // Bumped by "Try again" to start a fresh session on the same tier.
+  const [attempt, setAttempt] = useState(0);
+  // The cheatsheet text from the last opening and the question it was opened on
+  // (reading it again on that question is free), the openings left once it
+  // changed, and whether the dialog is showing.
+  const [sheet, setSheet] = useState<{ text: string; marker: string } | null>(null);
+  const [sheetLeft, setSheetLeft] = useState<number | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
   // When the current exercise appeared, for the time-practiced statistic.
   const shownAt = useRef(Date.now());
   const current = session?.queue[0] ?? null;
@@ -31,11 +40,35 @@ export default function PracticePage() {
   const tier = params.get("tier");
   useEffect(() => {
     let active = true;
+    setSession(null);
+    setResult(null);
+    setAnswer("");
+    setError("");
+    setSheet(null);
+    setSheetLeft(null);
     api<PracticeSession>(`/api/skills/${encodeURIComponent(skillId)}/sessions`, { method: "POST", body: JSON.stringify(tier ? { tier } : {}) })
       .then((data) => { if (active) setSession(data); })
       .catch((cause) => { if (active) setError(cause instanceof Error ? cause.message : "Could not start practice"); });
     return () => { active = false; };
-  }, [skillId, tier]);
+  }, [skillId, tier, attempt]);
+
+  const sheetMarker = session && current ? `${current.id}:${session.answered}` : "";
+  const sheetsLeft = sheetLeft ?? session?.cheatsheetLeft ?? 0;
+  async function openSheet() {
+    if (!session || !current || result) return;
+    setError("");
+    if (sheet?.marker !== sheetMarker) {
+      try {
+        const opened = await api<CheatsheetOpening>(`/api/sessions/${session.id}/cheatsheet`, { method: "POST" });
+        setSheet({ text: opened.cheatsheet, marker: sheetMarker });
+        setSheetLeft(opened.cheatsheetLeft);
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : "Could not open the cheatsheet");
+        return;
+      }
+    }
+    setSheetOpen(true);
+  }
 
   async function checkAnswer(event: FormEvent) {
     event.preventDefault();
@@ -57,6 +90,7 @@ export default function PracticePage() {
     if (!result) return;
     if (result.session.status === "cleared") play("cleared");
     setSession(result.session);
+    setSheetLeft(null);
     setAnswer("");
     setResult(null);
   }
@@ -85,6 +119,11 @@ export default function PracticePage() {
       <header className="practice-header">
         <button type="button" onClick={exit} className="rounded-lg p-2 text-wolf hover:bg-eel hover:text-ink" aria-label="Exit practice"><IconX size={24} /></button>
         <div className="practice-progress" role="progressbar" aria-label="Practice progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress)}><div style={{ width: `${progress}%` }} /></div>
+        {session.cheatsheetUses > 0 && !ended && (
+          <button type="button" className="practice-cheatsheet" onClick={() => void openSheet()} disabled={Boolean(result) || (sheetsLeft <= 0 && sheet?.marker !== sheetMarker)} aria-label={`Cheatsheet, ${sheetsLeft} of ${session.cheatsheetUses} openings left`} title="Cheatsheet">
+            <IconNotes size={24} aria-hidden="true" />{sheetsLeft}
+          </button>
+        )}
         <span className="practice-hearts" aria-label={`${shown.heartsLeft} of ${shown.hearts} hearts left`}>
           <IconHeartFilled size={24} aria-hidden="true" />{shown.heartsLeft}
         </span>
@@ -94,13 +133,13 @@ export default function PracticePage() {
       </header>
 
       {ended ? (
-        <SessionEnd session={session} backToMap={backToMap} />
+        <SessionEnd session={session} backToMap={backToMap} onRetry={() => setAttempt((count) => count + 1)} />
       ) : current && (
         <main className="practice-main">
           <p className="text-xs font-black uppercase tracking-[0.16em] text-accent-deep">{session.subjectName} · {session.skillTitle} · {tierLabel}</p>
           {current.type === "fill_blanks"
             ? <h1 className="mt-3 text-sm font-black text-wolf">Fill in the blanks</h1>
-            : <h1 className="mt-3 text-2xl font-black leading-tight sm:text-3xl"><MathText text={current.prompt} /></h1>}
+            : <div role="heading" aria-level={1} className="mt-3"><Markdown source={current.prompt} className="practice-prompt" /></div>}
           <form onSubmit={checkAnswer} className={current.type === "fill_blanks" ? "mt-3" : "mt-8"}>
             {current.type === "order" || current.type === "match" || current.type === "fill_blanks" ? (() => {
               const Input = { order: OrderAnswer, match: MatchAnswer, fill_blanks: BlanksAnswer }[current.type];
@@ -111,7 +150,7 @@ export default function PracticePage() {
                   <label key={optionIndex} className={`practice-option ${answer === optionIndex ? "practice-option-selected" : ""}`}>
                     <input type="radio" name="answer" checked={answer === optionIndex} onChange={() => setAnswer(optionIndex)} disabled={Boolean(result)} className="sr-only" />
                     <span className="grid size-8 shrink-0 place-items-center rounded-lg border-2 border-swan text-xs font-black">{String.fromCharCode(65 + optionIndex)}</span>
-                    <span><MathText text={option} /></span>
+                    <span className="min-w-0"><InlineMarkdown text={option} /></span>
                   </label>
                 ))}
               </div>
@@ -125,8 +164,8 @@ export default function PracticePage() {
             <section className={`practice-feedback ${result.correct ? "practice-feedback-correct" : "practice-feedback-wrong"}`} aria-live="polite">
               <div className="flex-1">
                 <h2 className="text-xl font-black">{result.correct ? "Exactly right!" : result.session.status === "failed" ? "Out of hearts" : "Not quite yet"}</h2>
-                {!result.correct && <p className="mt-1 text-sm font-bold">Correct answer: <MathText text={result.correctAnswer} /></p>}
-                {result.explanation && <p className="mt-2 whitespace-pre-line text-sm font-semibold leading-6"><MathText text={result.explanation} /></p>}
+                {!result.correct && <p className="mt-1 text-sm font-bold">Correct answer: <InlineMarkdown text={result.correctAnswer} /></p>}
+                {result.explanation && <Markdown source={result.explanation} className="practice-explanation mt-2" />}
                 {result.requeued && <p className="mt-2 text-xs font-black uppercase tracking-wider">This one comes back at the end</p>}
               </div>
               <Button onClick={next} variant={result.correct ? "primary" : "secondary"} className="shrink-0" autoFocus>{result.session.status === "active" ? "Continue" : "Finish"}</Button>
@@ -134,11 +173,12 @@ export default function PracticePage() {
           )}
         </main>
       )}
+      {sheetOpen && sheet && <CheatsheetDialog title={`${session.skillTitle} cheatsheet`} source={sheet.text} onClose={() => setSheetOpen(false)} />}
     </div>
   );
 }
 
-function SessionEnd({ session, backToMap }: { session: PracticeSession; backToMap: string }) {
+function SessionEnd({ session, backToMap, onRetry }: { session: PracticeSession; backToMap: string; onRetry: () => void }) {
   const accuracy = session.answered ? Math.round((session.correct / session.answered) * 100) : 0;
   const tierLabel = TIER_LABELS[session.tier];
   const failed = session.status === "failed";
@@ -162,7 +202,9 @@ function SessionEnd({ session, backToMap }: { session: PracticeSession; backToMa
         <div className="rounded-2xl border-2 border-swan p-5"><strong className="block text-3xl font-black text-accent-deep">{accuracy}%</strong><span className="text-xs font-black uppercase text-wolf">Accuracy</span></div>
         <div className="rounded-2xl border-2 border-swan p-5"><strong className="block text-3xl font-black text-secondary">{session.done}/{session.total}</strong><span className="text-xs font-black uppercase text-wolf">Questions done</span></div>
       </div>
-      <Link to={failed ? "/" : backToMap} className="button button-primary mt-8 w-full">{failed ? "Back to main menu" : "Back to the map"}</Link>
+      {failed
+        ? <Button className="mt-8 w-full" onClick={onRetry} autoFocus>Try again</Button>
+        : <Link to={backToMap} className="button button-primary mt-8 w-full">Back to the map</Link>}
       {failed && <Link to={backToMap} className="mt-4 font-bold text-secondary">Back to the map</Link>}
     </main>
   );
