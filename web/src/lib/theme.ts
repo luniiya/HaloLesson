@@ -82,3 +82,13 @@ export function useTheme(): ThemePreference {
     () => theme,
   );
 }
+
+export function useDarkMode() {
+  useTheme();
+  return useSyncExternalStore(subscribeDark, () => document.documentElement.classList.contains("dark"));
+}
+function subscribeDark(update: () => void) {
+  const observer = new MutationObserver(update);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+  return () => observer.disconnect();
+}

@@ -1,5 +1,5 @@
 import { Fragment, useMemo } from "react";
-import katex from "katex";
+import { renderMath } from "$lib/katex";
 import "katex/dist/katex.min.css";
 
 // Exercise text with LaTeX math: $...$ or \(...\) inline, $$...$$ or \[...\]
@@ -10,7 +10,12 @@ import "katex/dist/katex.min.css";
 
 type Part = { math: false; text: string } | { math: true; text: string; display: boolean };
 
-const DELIMITERS: Array<[string, string, boolean]> = [["$$", "$$", true], ["\\[", "\\]", true], ["\\(", "\\)", false], ["$", "$", false]];
+const DELIMITERS: Array<[string, string, boolean]> = [
+  ["$$", "$$", true],
+  ["\\[", "\\]", true],
+  ["\\(", "\\)", false],
+  ["$", "$", false],
+];
 
 export function splitMath(source: string): Part[] {
   const parts: Part[] = [];
@@ -41,22 +46,24 @@ export function splitMath(source: string): Part[] {
   return parts;
 }
 
-const OPTIONS: katex.KatexOptions = {
-  throwOnError: false,
-  trust: false,
-  strict: "ignore",
-  maxSize: 20,
-  maxExpand: 500,
-  output: "htmlAndMathml",
-};
-
 export default function MathText({ text }: { text: string }) {
-  const parts = useMemo(() => splitMath(text).map((part) => (part.math ? { ...part, html: katex.renderToString(part.text, { ...OPTIONS, displayMode: part.display }) } : part)), [text]);
+  const parts = useMemo(
+    () => splitMath(text).map((part) => (part.math ? { ...part, html: renderMath(part.text, part.display) } : part)),
+    [text],
+  );
   return (
     <>
-      {parts.map((part, index) => part.math
-        ? <span key={index} className={part.display ? "math-display" : "math-inline"} dangerouslySetInnerHTML={{ __html: (part as { html: string }).html }} />
-        : <Fragment key={index}>{part.text}</Fragment>)}
+      {parts.map((part, index) =>
+        part.math ? (
+          <span
+            key={index}
+            className={part.display ? "math-display" : "math-inline"}
+            dangerouslySetInnerHTML={{ __html: (part as { html: string }).html }}
+          />
+        ) : (
+          <Fragment key={index}>{part.text}</Fragment>
+        ),
+      )}
     </>
   );
 }

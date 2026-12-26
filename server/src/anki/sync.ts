@@ -2,17 +2,20 @@
 // sync server, using only the two safe parts of Anki's protocol:
 // - full download: replaces the mirror with the server's collection. It never
 //   changes anything on the server.
-// - normal (incremental) sync: pushes the web reviews (cards, revlog, a leech
-//   tag) the same way Anki desktop does, then downloads again.
+// - normal (incremental) sync: pushes the reviews and authored changes the same way Anki desktop does, then downloads again.
 // A full upload, which would replace the server's collection, is never sent.
 //
 // When anything looks off (the server's schema changed, the sanity check
 // fails, an unexpected error), the server transaction is aborted, which rolls
-// it back with no effect, and the reviews stay pending in the mirror.
-import { existsSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+// it back with no effect, and the changes stay pending in the mirror.
+import { createDeck, mark, nextId, prepareWrites } from "./deckWrites";
+import { fold, knownTags, words } from "./text";
+import { syncMedia } from "./media";
+import { clearUndo } from "./undo";
+import { readFileSync, existsSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { Collection } from "./collection";
 import { AnkiSyncError, SyncClient, type CardTuple, type Fetcher, type NoteTuple, type RevlogTuple, type SanityCounts } from "./protocol";
-import { getAccount, hostKeyFor, mirrorPath, removeMirrorFiles, updateAccount, type AccountRow } from "./store";
+import { notifyAnki, unsyncedPath, getAccount, hostKeyFor, mirrorPath, removeMirrorFiles, updateAccount, type AccountRow } from "./store";
 
 export type SyncStatus = "idle" | "downloading" | "syncing" | "error" | "needs_download" | "conflict";
 
@@ -34,10 +37,17 @@ export function isBusy(userId: string) {
 
 // Runs one sync job per user at a time. A second request while one runs gets
 // the running job.
-function exclusive(userId: string, job: () => Promise<void>): Promise<void> {
+function exclusive(userId: string, status: "downloading" | "syncing", job: () => Promise<void>): Promise<void> {
   const existing = running.get(userId);
   if (existing) return existing;
-  const promise = job().finally(() => running.delete(userId));
+  updateAccount(userId, { status, error: null });
+  clearUndo(userId);
+  const promise = Promise.resolve()
+    .then(job)
+    .finally(() => {
+      running.delete(userId);
+      notifyAnki(userId);
+    });
   running.set(userId, promise);
   return promise;
 }
@@ -61,21 +71,24 @@ function errorText(error: unknown) {
 
 // Downloads the server's collection into the mirror. Only call while holding
 // the user's job slot.
-async function downloadInto(userId: string, client: SyncClient) {
+async function downloadInto(userId: string, client: SyncClient, saved?: ReturnType<typeof snapshot>) {
   const meta = await client.meta();
   if (!meta.cont) throw new AnkiSyncError(meta.msg || "The sync server refused this client", 400);
   const bytes = await client.download();
   if (bytes.length < 100 || new TextDecoder().decode(bytes.subarray(0, 15)) !== "SQLite format 3") {
     throw new AnkiSyncError("The sync server sent something that isn't an Anki collection", 502);
   }
+  if (!getAccount(userId)) throw new Error("Anki account removed during download");
   const target = mirrorPath(userId);
   const temp = `${target}.tmp`;
   let fileMod = meta.mod;
   try {
     writeFileSync(temp, bytes, { mode: 0o600 });
     Collection.prepare(temp);
-    const col = new Collection(temp, true);
+    const col = new Collection(temp);
     try {
+      prepareWrites(col);
+      if (saved) restore(userId, col, saved);
       // Serving a download bumps the server's usn and mod, so the file's own
       // values (not the earlier meta) describe the server now.
       fileMod = col.col().mod;
@@ -89,6 +102,7 @@ async function downloadInto(userId: string, client: SyncClient) {
     rmSync(temp, { force: true });
     for (const suffix of ["-wal", "-shm", "-journal"]) rmSync(`${temp}${suffix}`, { force: true });
   }
+  void syncMedia(userId, client);
   return { ...meta, mod: fileMod };
 }
 
@@ -96,8 +110,8 @@ function pendingOf(path: string) {
   if (!existsSync(path)) return 0;
   const col = new Collection(path, true);
   try {
-    const counts = col.pendingCounts();
-    return counts.cards + counts.revlog + counts.notes;
+    const counts = pendingCounts(col);
+    return counts.cards + counts.revlog + counts.notes + counts.decks;
   } finally {
     col.close();
   }
@@ -119,24 +133,29 @@ export function mirrorBytes(userId: string) {
   return existsSync(path) ? statSync(path).size : 0;
 }
 
-// Replaces the mirror with the server's copy. Refuses while web reviews are
-// waiting to be pushed unless discardPending is set.
+// A confirmed conflict recovery keeps new notes and decks. Ordinary downloads
+// must never replace pending rows unless the user explicitly discards them.
 export function startDownload(userId: string, discardPending = false): Promise<void> {
   const account = getAccount(userId);
   if (!account) throw new Error("No Anki account is linked");
-  if (!discardPending && pendingOf(mirrorPath(userId)) > 0) {
-    throw new Error("Some web reviews haven't reached Anki yet. Sync first, or choose to discard them");
+  const preserve = !discardPending && account.status === "conflict" && existsSync(mirrorPath(userId));
+  if (!discardPending && !preserve && pendingOf(mirrorPath(userId)) > 0) {
+    throw new Error("Some reviews or changes haven't reached Anki yet. Sync first, or choose to discard them");
   }
-  return exclusive(userId, async () => {
-    updateAccount(userId, { status: "downloading", error: null });
-    const client = clientFor(account);
+  return exclusive(userId, "downloading", async () => {
     try {
-      const meta = await downloadInto(userId, client);
+      const client = clientFor(account);
+      const saved = preserve ? snapshot(mirrorPath(userId)) : undefined;
+      const meta = await downloadInto(userId, client, saved);
+      if (discardPending) rmSync(unsyncedPath(userId), { force: true });
       rememberEndpoint(userId, account, client);
       const now = new Date().toISOString();
       updateAccount(userId, { status: "idle", error: null, server_mod: meta.mod, downloaded_at: now, synced_at: now });
     } catch (error) {
-      updateAccount(userId, { status: existsSync(mirrorPath(userId)) ? "error" : "needs_download", error: errorText(error) });
+      updateAccount(userId, {
+        status: preserve ? "conflict" : existsSync(mirrorPath(userId)) ? "error" : "needs_download",
+        error: errorText(error),
+      });
       throw error;
     }
   });
@@ -146,11 +165,10 @@ export function startDownload(userId: string, discardPending = false): Promise<v
 export function startSync(userId: string): Promise<void> {
   const account = getAccount(userId);
   if (!account) throw new Error("No Anki account is linked");
-  return exclusive(userId, async () => {
+  return exclusive(userId, "syncing", async () => {
     const path = mirrorPath(userId);
-    const client = clientFor(account);
-    updateAccount(userId, { status: "syncing", error: null });
     try {
+      const client = clientFor(account);
       if (!existsSync(path)) {
         const meta = await downloadInto(userId, client);
         const now = new Date().toISOString();
@@ -161,15 +179,16 @@ export function startSync(userId: string): Promise<void> {
       if (!meta.cont) throw new AnkiSyncError(meta.msg || "The sync server refused this client", 400);
       if (pendingOf(path) === 0) {
         if (meta.mod !== account.server_mod) {
-          await downloadInto(userId, client);
-          updateAccount(userId, { server_mod: meta.mod, downloaded_at: new Date().toISOString() });
-        }
+          const fresh = await downloadInto(userId, client);
+          updateAccount(userId, { server_mod: fresh.mod, downloaded_at: new Date().toISOString() });
+        } else void syncMedia(userId, client);
       } else {
         const local = readMirrorCol(path);
         if (meta.scm !== local.scm || meta.empty) {
           updateAccount(userId, {
             status: "conflict",
-            error: "Your Anki collection changed in a way that needs a full sync (for example a note type was edited), so the web reviews can't be merged. Download the collection again to continue; reviews done here since the last sync will be lost",
+            error:
+              "Your Anki collection changed in a way that needs a full sync (for example a note type was edited), so the web reviews can't be merged. Download again to recover new notes. Pending reviews and edits to existing notes will be lost",
           });
           return;
         }
@@ -180,7 +199,10 @@ export function startSync(userId: string): Promise<void> {
           const fresh = await downloadInto(userId, client);
           updateAccount(userId, { server_mod: fresh.mod, downloaded_at: new Date().toISOString() });
         } catch (error) {
-          updateAccount(userId, { status: "needs_download", error: `Reviews were saved to Anki, but loading the collection again failed: ${errorText(error)}` });
+          updateAccount(userId, {
+            status: "needs_download",
+            error: `Changes were saved to Anki, but loading the collection again failed: ${errorText(error)}`,
+          });
           return;
         }
       }
@@ -208,7 +230,8 @@ interface Pending {
   revlog: RevlogTuple[];
   cards: CardTuple[];
   notes: NoteTuple[];
-  leechTag: boolean;
+  tags: string[];
+  decks: ReturnType<typeof deckChanges>;
 }
 
 // One normal sync that sends the mirror's pending rows. Mirrors Anki's
@@ -218,6 +241,7 @@ export async function pushReviews(path: string, client: SyncClient, serverUsn: n
   const col = new Collection(path);
   let started = false;
   try {
+    prepareWrites(col);
     const local = col.col();
     const graves = await client.start(local.usn, false);
     started = true;
@@ -225,8 +249,8 @@ export async function pushReviews(path: string, client: SyncClient, serverUsn: n
     const graveNotes = new Set((graves.notes ?? []).map(Number));
     const graveDecks = new Set((graves.decks ?? []).map(Number));
 
-    const pending = readPending(col, serverUsn);
-    const server = await client.applyChanges({ models: [], decks: [[], []], tags: pending.leechTag ? ["leech"] : [] });
+    const pending = readPending(col, serverUsn, graveDecks);
+    const server = await client.applyChanges({ models: [], decks: [pending.decks, []], tags: pending.tags });
 
     // Pull the server's changes. They're applied by the re-download later;
     // here they only decide what we send and what the counts will be.
@@ -297,7 +321,8 @@ export async function pushReviews(path: string, client: SyncClient, serverUsn: n
     // The server has them now: stop treating them as pending, so a failed
     // re-download can't send them twice.
     col.db.transaction(() => {
-      for (const table of ["cards", "notes", "revlog"]) col.db.run(`UPDATE ${table} SET usn = ? WHERE usn = -1`, [serverUsn]);
+      for (const table of ["cards", "notes", "revlog", "decks"]) col.db.run(`UPDATE ${table} SET usn = ? WHERE usn = -1`, [serverUsn]);
+      if (tracked(col)) col.db.run("DELETE FROM hl_changes");
       col.db.run("UPDATE col SET usn = ?, mod = ?, ls = ?", [serverUsn + 1, mtime, mtime]);
     })();
   } catch (error) {
@@ -308,7 +333,7 @@ export async function pushReviews(path: string, client: SyncClient, serverUsn: n
   }
 }
 
-function readPending(col: Collection, serverUsn: number): Pending {
+function readPending(col: Collection, serverUsn: number, graves: Set<number>): Pending {
   const revlog = col.db
     .query<RevlogTupleRow, []>("SELECT id, cid, usn, ease, ivl, lastIvl, factor, time, type FROM revlog WHERE usn = -1 ORDER BY id")
     .all()
@@ -324,16 +349,42 @@ function readPending(col: Collection, serverUsn: number): Pending {
     .query<NoteTupleRow, []>("SELECT id, guid, mid, mod, tags, flds, flags, data FROM notes WHERE usn = -1 ORDER BY id")
     .all()
     .map((row): NoteTuple => [row.id, row.guid, row.mid, row.mod, serverUsn, row.tags, row.flds, "", "", row.flags, row.data]);
-  const leechTag = notes.some((note) => note[5].split(" ").some((tag) => tag.toLowerCase() === "leech"));
-  return { revlog, cards, notes, leechTag };
+  const known = knownTags(col, false),
+    tags: string[] = [];
+  for (const note of notes)
+    for (const tag of words(note[5])) {
+      if (!known.has(fold(tag))) {
+        tags.push(tag);
+        known.set(fold(tag), tag);
+      }
+    }
+  return { revlog, cards, notes, tags, decks: deckChanges(col, serverUsn, graves, cards) };
 }
 
-interface RevlogTupleRow { id: number; cid: number; ease: number; ivl: number; lastIvl: number; factor: number; time: number; type: number }
+interface RevlogTupleRow {
+  id: number;
+  cid: number;
+  ease: number;
+  ivl: number;
+  lastIvl: number;
+  factor: number;
+  time: number;
+  type: number;
+}
 interface CardTupleRow {
   id: number; nid: number; did: number; ord: number; mod: number; type: number; queue: number; due: number; ivl: number;
   factor: number; reps: number; lapses: number; left: number; odue: number; odid: number; flags: number; data: string;
 }
-interface NoteTupleRow { id: number; guid: string; mid: number; mod: number; tags: string; flds: string; flags: number; data: string }
+interface NoteTupleRow {
+  id: number;
+  guid: string;
+  mid: number;
+  mod: number;
+  tags: string;
+  flds: string;
+  flags: number;
+  data: string;
+}
 
 interface ServerSide {
   newCards: number[];
@@ -381,5 +432,146 @@ export function sanityCounts(col: Collection, server: ServerSide): SanityCounts 
 
 // Used when unlinking: nothing to tell the server, just forget local state.
 export function forgetMirror(userId: string) {
+  clearUndo(userId);
   removeMirrorFiles(userId);
+}
+
+export function pendingCounts(col: Collection) {
+  return { ...col.pendingCounts(), decks: pendingDecks(col) };
+}
+
+function pendingDecks(col: Collection) {
+  return col.db.query<{ n: number }, []>("SELECT count(*) n FROM decks NOT INDEXED WHERE usn=-1").get()!.n;
+}
+
+function tracked(col: Collection) {
+  return !!col.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hl_changes'").get();
+}
+
+export function changeCount(col: Collection) {
+  const count = (table: "cards" | "notes", review: string) => {
+    const authored = tracked(col) ? " OR id IN (SELECT id FROM hl_changes WHERE kind='" + table.slice(0, -1) + "')" : "";
+    return col.db
+      .query<{ n: number }, []>("SELECT count(*) n FROM " + table + " WHERE usn=-1 AND (id NOT IN (" + review + ")" + authored + ")")
+      .get()!.n;
+  };
+  return (
+    pendingDecks(col) +
+    count("cards", "SELECT cid FROM revlog WHERE usn=-1") +
+    count("notes", "SELECT nid FROM cards WHERE id IN (SELECT cid FROM revlog WHERE usn=-1)")
+  );
+}
+export function pendingChanges(userId: string) {
+  const path = mirrorPath(userId);
+  if (!existsSync(path)) return 0;
+  const col = new Collection(path, true);
+  try {
+    return changeCount(col);
+  } finally {
+    col.close();
+  }
+}
+
+function deckChanges(col: Collection, usn: number, graves: Set<number>, cards: CardTuple[]) {
+  const used = new Set(cards.map((row) => row[2]));
+  const decks = col.decks();
+  return col.db
+    .query<{ id: number; mtime_secs: number; usn: number }, []>("SELECT id,mtime_secs,usn FROM decks NOT INDEXED")
+    .all()
+    .filter((row) => row.usn === -1 || (graves.has(row.id) && used.has(row.id)))
+    .map((row) => {
+      graves.delete(row.id);
+      const deck = decks.find((d) => d.id === row.id)!;
+      return {
+        id: row.id,
+        mod: row.mtime_secs,
+        name: deck.name,
+        usn,
+        lrnToday: [0, 0],
+        revToday: [0, 0],
+        newToday: [0, 0],
+        timeToday: [0, 0],
+        collapsed: true,
+        browserCollapsed: true,
+        desc: "",
+        dyn: 0,
+        conf: deck.configId ?? 1,
+        extendNew: 0,
+        extendRev: 0,
+      };
+    });
+}
+
+type SavedNote = NoteTupleRow & { sfld: string | number; csum: number; fields: string[]; cards: (CardTupleRow & { deck: string })[] };
+function snapshot(path: string) {
+  const col = new Collection(path, true);
+  try {
+    const decks = new Map(col.decks().map((d) => [d.id, d.name]));
+    const names = col.db
+      .query<{ id: number }, []>("SELECT id FROM decks NOT INDEXED WHERE usn=-1")
+      .all()
+      .map((row) => decks.get(row.id)!);
+    const notes: SavedNote[] = [];
+    if (tracked(col))
+      for (const row of col.db
+        .query<NoteTupleRow & { sfld: string | number; csum: number }, []>(
+          "SELECT * FROM notes WHERE usn=-1 AND id IN (SELECT id FROM hl_changes WHERE kind='note' AND created=1)",
+        )
+        .all()) {
+        const cards = col.db
+          .query<CardTupleRow, [number]>("SELECT * FROM cards WHERE nid=?")
+          .all(row.id)
+          .map((c) => ({ ...c, deck: decks.get(c.did)! }));
+        notes.push({ ...row, fields: col.notetypes().get(row.mid)!.fields, cards });
+      }
+    return { names, notes };
+  } finally {
+    col.close();
+  }
+}
+function restore(userId: string, col: Collection, saved: ReturnType<typeof snapshot>) {
+  const file = unsyncedPath(userId);
+  const failed: SavedNote[] = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
+  for (const name of saved.names) createDeck(col, { name });
+  for (const n of saved.notes) {
+    if (col.db.query("SELECT 1 FROM notes WHERE guid=?").get(n.guid)) continue;
+    if (!Bun.deepEquals(col.notetypes().get(n.mid)?.fields, n.fields)) {
+      failed.push(n);
+      continue;
+    }
+    try {
+      col.db.transaction(() => {
+        const id = col.note(n.id) ? nextId(col, "notes") : n.id;
+        col.db.run("INSERT INTO notes(id,guid,mid,mod,usn,tags,flds,sfld,csum,flags,data) VALUES(?,?,?,?,-1,?,?,?,?,?,?)", [
+          id,
+          n.guid,
+          n.mid,
+          n.mod,
+          n.tags,
+          n.flds,
+          n.sfld,
+          n.csum,
+          n.flags,
+          n.data,
+        ]);
+        mark(col, "note", id, true);
+        for (const c of n.cards) {
+          const cid = col.card(c.id) ? nextId(col, "cards") : c.id;
+          const { deckId } = createDeck(col, { name: c.deck });
+          // Reviews are discarded on conflict. Keep authored flags and manual queue state.
+          col.db.run(
+            "INSERT INTO cards(id,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data) VALUES(?,?,?,?,?,-1,0,?,?,0,0,0,0,0,0,0,?,'{}')",
+            [cid, id, deckId, c.ord, c.mod, Math.min(0, c.queue), c.type ? 1 : c.due, c.flags],
+          );
+          mark(col, "card", cid, true);
+        }
+      })();
+    } catch {
+      failed.push(n);
+    }
+  }
+  if (failed.length) {
+    writeFileSync(file + ".tmp", JSON.stringify([...new Map(failed.map((n) => [n.guid, n])).values()]), { mode: 0o600 });
+    renameSync(file + ".tmp", file);
+  }
 }

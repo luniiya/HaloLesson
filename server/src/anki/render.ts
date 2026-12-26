@@ -1,8 +1,9 @@
-// Renders Anki card templates to HTML (rslib/src/template.rs, simplified).
-// Supported: {{Field}}, {{FrontSide}}, {{Tags}}, {{Deck}}, {{Subdeck}},
-// {{Card}}, {{Type}}, #/^ sections, the cloze, text, hint, type, furigana,
-// kana and kanji filters. Not supported: media files (no media sync) and
-// template scripts (cards show in a sandboxed frame without scripts).
+import { ankiCardDocument, type AnkiStudyCard, type AnkiSound } from "@halolesson/shared";
+import { clozeOnly, renderCloze } from "./cloze";
+import { stripped } from "./text";
+import { renderMath } from "./math";
+import { rewriteMedia } from "./media";
+export { clozeNumbers } from "./cloze";
 import type { NotetypeInfo } from "./collection";
 
 export interface RenderInput {
@@ -13,47 +14,16 @@ export interface RenderInput {
   deckName: string;
 }
 
-export interface RenderedCard {
+export interface RenderedCard extends Pick<AnkiStudyCard, "sounds" | "typeAnswer"> {
   question: string;
   answer: string;
   css: string;
 }
 
-const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (c) => `&${{ "&": "amp", "<": "lt", ">": "gt", '"': "quot", "'": "#39" }[c]};`);
+const escapeHtml = Bun.escapeHTML;
 
 export function stripHtml(html: string) {
-  return html
-    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, "")
-    .replace(/<br\s*\/?>/gi, " ")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, "&")
-    .trim();
-}
-
-const stripSounds = (html: string) => html.replace(/\[sound:[^\]]*\]/g, "").replace(/\[anki:tts[^\]]*\][\s\S]*?\[\/anki:tts\]/g, "");
-
-// Replaces innermost clozes first so nested ones work.
-function renderCloze(text: string, ord: number, question: boolean): string {
-  const pattern = /\{\{c(\d+)::((?:(?!\{\{c\d+::)[\s\S])*?)(?:::((?:(?!\{\{c\d+::)[\s\S])*?))?\}\}/;
-  let out = text;
-  for (let guard = 0; guard < 500 && pattern.test(out); guard++) {
-    out = out.replace(pattern, (_, number: string, content: string, hint: string | undefined) => {
-      const active = Number(number) === ord + 1;
-      if (!active) return `<span class="cloze-inactive" data-ordinal="${number}">${content}</span>`;
-      if (question) return `<span class="cloze" data-ordinal="${number}">[${hint ? escapeHtml(stripHtml(hint)) : "..."}]</span>`;
-      return `<span class="cloze" data-ordinal="${number}">${content}</span>`;
-    });
-  }
-  return out;
-}
-
-export function clozeNumbers(text: string): number[] {
-  return [...new Set([...text.matchAll(/\{\{c(\d+)::/g)].map((match) => Number(match[1])))].sort((a, b) => a - b);
+  return stripped(html.replace(/<br\s*\/?>/gi, " ").replace(/<(?:img|audio|video|source|object)\b[^>]*>/gi, "")).trim();
 }
 
 function furigana(text: string, mode: "furigana" | "kana" | "kanji") {
@@ -69,6 +39,7 @@ interface Context {
   ord: number;
   question: boolean;
   frontSide: string;
+  result: RenderedCard;
 }
 
 function fieldValue(name: string, ctx: Context): string | undefined {
@@ -80,14 +51,23 @@ function nonEmpty(name: string, ctx: Context) {
   const cloze = /^c(\d+)$/.exec(name);
   if (cloze && !ctx.fields.has(name)) return Number(cloze[1]) === ctx.ord + 1;
   const value = fieldValue(name, ctx);
-  return value !== undefined && stripHtml(value).trim() !== "";
+  return value !== undefined && !/^(?:\s|<\/?(?:br|div) ?\/?>)*$/i.test(value);
 }
 
 function applyFilters(filters: string[], name: string, ctx: Context): string {
   let value = fieldValue(name, ctx);
   if (value === undefined) return `<span class="anki-missing">{{${escapeHtml(name)}}}</span>`;
+  if (filters.includes("type")) {
+    const expected = filters.includes("cloze") ? clozeOnly(value, ctx.ord) : value;
+    ctx.result.typeAnswer ??= { expected: stripHtml(expected), ignoreAccents: filters.includes("nc") };
+    return '<span class="anki-type"></span>';
+  }
   // Filters run right to left, as in Anki.
   for (const filter of [...filters].reverse()) {
+    if (filter.startsWith("tts ")) {
+      value = "[anki:tts lang=" + filter.split(" ")[1] + "]" + value + "[/anki:tts]";
+      continue;
+    }
     switch (filter) {
       case "text":
         value = escapeHtml(stripHtml(value));
@@ -96,14 +76,10 @@ function applyFilters(filters: string[], name: string, ctx: Context): string {
         value = renderCloze(value, ctx.ord, ctx.question);
         break;
       case "cloze-only":
-        value = clozeNumbers(value).includes(ctx.ord + 1) ? renderCloze(value, ctx.ord, false) : "";
+        value = clozeOnly(value, ctx.ord);
         break;
       case "hint":
         value = stripHtml(value) ? `<details class="hint"><summary>Show ${escapeHtml(name)}</summary>${value}</details>` : "";
-        break;
-      case "type":
-        // Typing the answer isn't supported; the answer side shows the field.
-        value = ctx.question ? "" : `<div class="typed-answer">${value}</div>`;
         break;
       case "furigana":
       case "kana":
@@ -111,7 +87,7 @@ function applyFilters(filters: string[], name: string, ctx: Context): string {
         value = furigana(value, filter);
         break;
       default:
-        // tts, edit and unknown filters leave the text as is.
+        // edit and unknown filters leave the text as is.
         break;
     }
   }
@@ -145,7 +121,7 @@ function parse(template: string): Node[] {
     } else {
       const parts = inner.split(":");
       const field = parts.pop()!.trim();
-      top.children.push({ field, filters: parts.map((part) => part.trim().split(" ")[0]!) });
+      top.children.push({ field, filters: parts.map((part) => part.trim()) });
     }
   }
   if (last < template.length) stack.at(-1)!.children.push({ text: template.slice(last) });
@@ -167,7 +143,7 @@ export function renderCard(input: RenderInput): RenderedCard {
   const template = notetype.cloze ? notetype.templates[0] : notetype.templates.find((entry) => entry.ord === input.ord);
   if (!template) throw new Error("This card's template is missing from the note type");
   const fields = new Map<string, string>();
-  notetype.fields.forEach((name, index) => fields.set(name, stripSounds(input.fields[index] ?? "")));
+  notetype.fields.forEach((name, index) => fields.set(name, input.fields[index] ?? ""));
   const subdeck = input.deckName.split("::").at(-1) ?? input.deckName;
   fields.set("Tags", escapeHtml(input.tags.trim()));
   fields.set("Type", escapeHtml(notetype.name));
@@ -175,15 +151,39 @@ export function renderCard(input: RenderInput): RenderedCard {
   fields.set("Subdeck", escapeHtml(subdeck));
   fields.set("Card", escapeHtml(template.name));
   fields.set("CardFlag", "");
-  const base = { fields, ord: input.ord };
-  const question = renderNodes(parse(template.qfmt), { ...base, question: true, frontSide: "" });
-  const answer = renderNodes(parse(template.afmt), { ...base, question: false, frontSide: question });
-  return { question, answer, css: notetype.css };
+  const result: RenderedCard = {
+    question: "",
+    answer: "",
+    css: rewriteMedia(notetype.css),
+    sounds: { question: [], answer: [] },
+    typeAnswer: null,
+  };
+  const base = { fields, ord: input.ord, result };
+  const front = extract(renderNodes(parse(template.qfmt), { ...base, question: true, frontSide: "" }), "q", result.sounds.question);
+  const back = extract(renderNodes(parse(template.afmt), { ...base, question: false, frontSide: front }), "a", result.sounds.answer);
+  result.question = renderMath(rewriteMedia(front));
+  result.answer = renderMath(rewriteMedia(back));
+  return result;
 }
 
-// A self-contained document for a sandboxed iframe (no scripts, no requests
-// except https/data images).
+function extract(html: string, side: "q" | "a", sounds: AnkiSound[]) {
+  const clean = /<script/i.test(html)
+    ? new HTMLRewriter()
+        .on("script", {
+          element: (e) => {
+            e.remove();
+          },
+        })
+        .transform(html)
+    : html;
+  return clean.replace(/\[sound:([^\]]+)\]|\[anki:tts\b([^\]]*)\]([^]*?)\[\/anki:tts\]/gi, (_, name, params, text) => {
+    const index = sounds.length;
+    if (name) sounds.push({ kind: "file", name: stripHtml(name).normalize() });
+    else sounds.push({ kind: "tts", lang: /\blang=["']?([^\s"']+)/i.exec(params)?.[1], text: stripHtml(text) });
+    return '<span class="anki-sound" data-side="' + side + '" data-index="' + index + '"></span>';
+  });
+}
+
 export function cardDocument(body: string, css: string, ord: number, dark: boolean) {
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; font-src https: data:"><style>${css.replace(/<\/style/gi, "<\\/style")}
-html,body{margin:0;padding:0}body{padding:16px;overflow-wrap:anywhere}img{max-width:100%;height:auto}.cloze{font-weight:bold;color:#2563eb}.night_mode .cloze{color:#60a5fa}.hint summary{cursor:pointer;color:#6b7280}.night_mode:where(.card){color:#f1f7fb;background-color:#131f24}.anki-missing{color:#dc2626}</style></head><body class="card card${ord + 1}${dark ? " night_mode nightMode" : ""}">${body}</body></html>`;
+  return ankiCardDocument({ body, css, ord, dark });
 }

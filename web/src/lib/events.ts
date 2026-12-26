@@ -30,3 +30,20 @@ export function useLibraryEvents(onChange: (event: LibraryEvent) => void) {
     };
   }, []);
 }
+
+export function useAnkiEvents(onChange: () => void) {
+  const callback = useRef(onChange);
+  callback.current = onChange;
+  useEffect(() => {
+    const source = new EventSource("/api/events", { withCredentials: true });
+    let timer: ReturnType<typeof setTimeout>;
+    source.addEventListener("anki", () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => callback.current(), DEBOUNCE_MS);
+    });
+    return () => {
+      clearTimeout(timer);
+      source.close();
+    };
+  }, []);
+}

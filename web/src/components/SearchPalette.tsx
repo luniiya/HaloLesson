@@ -130,7 +130,7 @@ export default function SearchPalette({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     if (!ankiReady) return;
     let current = true;
-    api<AnkiDeck[]>(`/api/anki/decks?tzOffset=${tzOffset()}`).then((list) => { if (current) setDecks(list); }).catch(() => {});
+    api<AnkiDeck[]>(`/api/anki/decks?tzOffset=${tzOffset()}`).then((list) => { if (current) setDecks(list.filter(deck=>!deck.virtual&&!deck.filtered)); }).catch(() => {});
     return () => { current = false; };
   }, [ankiReady]);
 

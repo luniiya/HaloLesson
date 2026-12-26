@@ -21,3 +21,8 @@ See [[anki-review-keys]].
 
 ## Update *(as of 2026-11-07)*
 Agents are now read-only for Anki (no answer, sync or download): see [[anki-agents-read-only]]. Review keys follow the account: see [[anki-review-keys]].
+*(as of 2026-12-26)* Wave 3 explicitly requests Playwright visual QA using an isolated temporary DATA_DIR and the local fake Anki fixture only.
+*(as of 2026-12-26)* In Chromium QA, checking media through the parent iframe contentDocument before a physical click avoided Playwright sandbox console errors. Keep the card sandbox script-free. The status pill now reserves “Synced” for an idle account without pending changes or sync blockers.
+*(as of 2026-12-26)* Wave 3 passed local Chromium review, undo, authoring, search, MCP and fake sync checks, with 207 server tests passing. The overhaul spec preserves plain [latex] content and supports wrapped [latex]$x^2$[/latex] math.
+*(as of 2026-12-26)* Luniiya uses a root named `0` with many children, then other numbered roots. She wants a single compact deck table with aligned counts and click-to-study rows. Local Anki's unicase ordering puts 10 before 2 and folds ß to ss.
+*(as of 2026-12-26)* Local fake-sync QA with 24 decks measured 41px rows in both themes and no overflow at 375px. The reference fixture matched a local Anki deck tree. 209 server tests passed.

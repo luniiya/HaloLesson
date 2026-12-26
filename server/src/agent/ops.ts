@@ -1,6 +1,7 @@
 import { DEFAULT_UNLOCK_IN_ORDER, DEFAULT_UNLOCK_TIER, isSubjectIcon, isSubjectType, isTier, medalFor, TIERS, type Tier, libraryStates, MAX_NOTES_LENGTH, purgeDate, SUBJECT_COLORS, SUBJECT_ICONS, type ExerciseType, type ItemKind, type SubjectColor, type SubjectIcon, type SubjectType } from "@halolesson/shared";
 import { buildExport, checkImportOptions, HEX_COLOR, importSubjects, list, parseExercise, parseImport, previewImport, record, text, type ParsedImport } from "../dataExport";
-import { ankiDecks, ankiLinked, ankiNextCard, ankiStatus, updateReviewKeys } from "../anki";
+import { ankiCardDocument, type AnkiDocumentQueue } from "@halolesson/shared";
+import { AnkiWriteError, authorAnki, type AnkiOp, ankiDecks, ankiLinked, ankiNextCard, ankiStatus, updateReviewKeys } from "../anki";
 import { readUpload } from "../halolessonFile";
 import { db } from "../db";
 import { answerText, contentFields, contentJson, correctAnswerText } from "../exercises";
@@ -574,6 +575,45 @@ function hashBody(value: unknown): string {
   return new Bun.CryptoHasher("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
+function requestCache<T>(userId: string, requestId: unknown, body: unknown): { replay: T } | { save: (response: T) => void } {
+  if (requestId !== undefined && (typeof requestId !== "string" || !REQUEST_ID.test(requestId))) {
+    throw new AgentError("requestId must be 8-100 letters, digits, - or _ (a UUID works)", 400, "INVALID");
+  }
+  const bodyHash = hashBody(body);
+
+  if (requestId) {
+    const stored = db
+      .query<{ body_hash: string; response_json: string }, [string, string]>(
+        "SELECT body_hash, response_json FROM agent_requests WHERE user_id = ? AND request_id = ?",
+      )
+      .get(userId, requestId);
+    if (stored) {
+      if (stored.body_hash !== bodyHash)
+        throw new AgentError("This requestId was already used for a different command. Use a new UUID", 409, "REQUEST_ID_REUSED");
+      return { replay: { ...JSON.parse(stored.response_json), replayed: true } as T };
+    }
+  }
+
+  return {
+    save(response: T) {
+      if (requestId) {
+        const now = new Date();
+        db.run("DELETE FROM agent_requests WHERE user_id = ? AND created_at < ?", [
+          userId,
+          new Date(now.getTime() - REQUEST_TTL_MS).toISOString(),
+        ]);
+        db.run("INSERT INTO agent_requests (user_id, request_id, body_hash, response_json, created_at) VALUES (?, ?, ?, ?, ?)", [
+          userId,
+          requestId,
+          bodyHash,
+          JSON.stringify(response),
+          now.toISOString(),
+        ]);
+      }
+    },
+  };
+}
+
 // One operation per commit. `requestId` makes retries safe: the same id with
 // the same body replays the stored response instead of applying twice.
 // `expectedRevision`, when given, rejects the write if anything changed since
@@ -587,21 +627,8 @@ export function commit(userId: string, body: unknown): CommitResponse {
   } catch (error) {
     throw new AgentError(error instanceof Error ? error.message : "Invalid body", 400, "INVALID");
   }
-  const requestId = input.requestId;
-  if (requestId !== undefined && (typeof requestId !== "string" || !REQUEST_ID.test(requestId))) {
-    throw new AgentError("requestId must be 8-100 letters, digits, - or _ (a UUID works)", 400, "INVALID");
-  }
-  const bodyHash = hashBody({ expectedRevision: input.expectedRevision ?? null, command });
-
-  if (requestId) {
-    const stored = db.query<{ body_hash: string; response_json: string }, [string, string]>(
-      "SELECT body_hash, response_json FROM agent_requests WHERE user_id = ? AND request_id = ?",
-    ).get(userId, requestId);
-    if (stored) {
-      if (stored.body_hash !== bodyHash) throw new AgentError("This requestId was already used for a different command. Use a new UUID", 409, "REQUEST_ID_REUSED");
-      return { ...(JSON.parse(stored.response_json) as CommitResponse), replayed: true };
-    }
-  }
+  const cache = requestCache<CommitResponse>(userId, input.requestId, { expectedRevision: input.expectedRevision ?? null, command });
+  if ("replay" in cache) return cache.replay;
 
   let response!: CommitResponse;
   let subjectId: string | null = null;
@@ -614,13 +641,7 @@ export function commit(userId: string, body: unknown): CommitResponse {
       const applied = applyCommand(userId, command);
       subjectId = applied.subjectId;
       response = { revision: bumpRevision(userId, subjectId), op: String(command.op), result: applied.result };
-      if (requestId) {
-        const now = new Date();
-        db.run("DELETE FROM agent_requests WHERE user_id = ? AND created_at < ?", [userId, new Date(now.getTime() - REQUEST_TTL_MS).toISOString()]);
-        db.run("INSERT INTO agent_requests (user_id, request_id, body_hash, response_json, created_at) VALUES (?, ?, ?, ?, ?)", [
-          userId, requestId, bodyHash, JSON.stringify(response), now.toISOString(),
-        ]);
-      }
+      cache.save(response);
     })();
   } catch (error) {
     if (error instanceof AgentError) throw error;
@@ -648,14 +669,14 @@ export function report(userId: string, tokenId: string | null, body: unknown): {
 }
 
 // ---------- Anki (the same service as the web's Flashcards page) ----------
-// Agents only look: the user answers cards and syncs in the web app, and links
-// and unlinks there too (that needs the Anki password).
+// Agents may author in the mirror. Grading, undo, sync, download and account linking stay web-only.
 
 function ankiCall<T>(userId: string, run: () => T): T {
   if (!ankiLinked(userId)) throw new AgentError("No Anki account is linked. Ask the user to link one in Settings > Anki", 404, "NOT_FOUND");
   const fail = (error: unknown): never => {
     if (error instanceof AgentError) throw error;
     const message = error instanceof Error ? error.message : "Anki request failed";
+    if (error instanceof AnkiWriteError) throw new AgentError(message, 409, error.code);
     throw new AgentError(message, message.endsWith("not found") ? 404 : 400, message.endsWith("not found") ? "NOT_FOUND" : "INVALID");
   };
   try {
@@ -675,10 +696,42 @@ export function readAnkiDecks(userId: string, input: { tzOffset?: unknown }) {
 }
 
 export function readAnkiNextCard(userId: string, input: { deckId?: unknown; tzOffset?: unknown }) {
-  return ankiCall(userId, () => ankiNextCard(userId, { deckId: input.deckId, tzOffset: input.tzOffset }));
+  return ankiCall(userId, (): AnkiDocumentQueue => {
+    const { deckId, deckName, counts, skipped, card } = ankiNextCard(userId, input);
+    const document = (body: string) => ankiCardDocument({ body, css: card!.css, ord: card!.ord, dark: false });
+    return {
+      deckId,
+      deckName,
+      counts,
+      skipped,
+      card: card && {
+        cardId: card.cardId,
+        noteId: card.noteId,
+        deckId: card.deckId,
+        deckName: card.deckName,
+        kind: card.kind,
+        reps: card.reps,
+        questionHtml: document(card.question),
+        answerHtml: document(card.answer),
+        intervals: card.intervals,
+      },
+    };
+  });
 }
 
 // The study shortcuts are an account preference, so no Anki link is needed.
 export function setAnkiReviewKeys(userId: string, input: unknown) {
   return updateReviewKeys(userId, record(input, "Body"));
+}
+
+export function ankiOperation(userId: string, op: AnkiOp, input: Record<string, unknown>, web = false) {
+  return ankiCall(userId, () => {
+    const run = () => authorAnki(userId, op, input, web);
+    if (input.requestId === undefined || ["find_notes", "list_notetypes", "notes_info"].includes(op)) return run();
+    const cache = requestCache<ReturnType<typeof run>>(userId, input.requestId, { anki: op, input });
+    if ("replay" in cache) return cache.replay;
+    const result = run();
+    cache.save(result);
+    return result;
+  });
 }

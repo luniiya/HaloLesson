@@ -750,43 +750,96 @@ export interface AnkiStatus {
   busy: boolean;
   // Web reviews not yet sent to Anki.
   pendingReviews: number;
+  // Distinct pending notes, cards and decks unrelated to a review.
+  pendingChanges: number;
   collectionBytes: number;
   // The account's study shortcuts; the defaults until changed, linked or not.
   reviewKeys: AnkiReviewKeys;
 }
 
-export interface AnkiDeck {
-  id: number;
-  name: string; // "Parent::Child"
-  depth: number;
-  newCount: number;
-  learnCount: number;
-  reviewCount: number;
-}
-
 export type AnkiCardKind = "new" | "learn" | "review" | "relearn";
 
+export interface AnkiCounts { newCount: number; learnCount: number; reviewCount: number }
+
+export interface AnkiDeck extends AnkiCounts {   // counts include sub-decks, limits applied
+  id: number;              // synthesised parents: negative, stable within one response
+  name: string;            // "Parent::Child"
+  shortName: string;       // "Child"
+  depth: number;           // equals the number of ancestors in the response
+  parentId: number | null;
+  hasChildren: boolean;
+  collapsed: boolean;      // Anki's study_collapsed; only the initial state
+  filtered: boolean;       // shown, but studied in Anki
+  virtual: boolean;        // parent row missing in Anki; not studyable
+  totalCards: number;      // own cards plus sub-decks
+}
+
+export interface AnkiSound { kind: "file" | "tts"; name?: string; text?: string; lang?: string }
+
 export interface AnkiStudyCard {
-  cardId: number;
-  noteId: number;
-  deckId: number;
-  deckName: string;
-  reps: number;
-  kind: AnkiCardKind;
-  // Self-contained HTML documents for a sandboxed frame.
-  questionHtml: string;
-  answerHtml: string;
-  // Seconds until the card comes back for Again, Hard, Good, Easy.
+  cardId: number; noteId: number; deckId: number; deckName: string;
+  reps: number; kind: AnkiCardKind; flag: number; marked: boolean;
+  question: string; answer: string;   // HTML fragments
+  css: string; ord: number;
+  sounds: { question: AnkiSound[]; answer: AnkiSound[] };
+  autoplay: boolean;
+  typeAnswer: { expected: string; ignoreAccents: boolean } | null;
   intervals: [number, number, number, number];
 }
 
 export interface AnkiStudyQueue {
-  deckId: number;
-  deckName: string;
-  counts: { newCount: number; learnCount: number; reviewCount: number };
-  card: AnkiStudyCard | null;
-  // Cards Anki must prepare first (FSRS on, no memory state yet).
-  skipped: number;
+  deckId: number; deckName: string; counts: AnkiCounts;
+  card: AnkiStudyCard | null; skipped: number;
+  nextLearningAt: number | null;      // unix seconds, when only later learning cards remain
+  canUndo: boolean;
+}
+
+export interface AnkiNotetype {
+  id: number; name: string; kind: "normal" | "cloze" | "image_occlusion";
+  fields: { name: string; description: string }[];
+  templates: string[]; sortField: string; noteCount: number;
+}
+
+export type AnkiCardAction = "suspend" | "unsuspend" | "bury" | "unbury" | "flag";
+
+// The agent API keeps the original fully rendered card response.
+export type AnkiDocumentCard = Pick<AnkiStudyCard,
+  "cardId" | "noteId" | "deckId" | "deckName" | "reps" | "kind" | "intervals"
+> & { questionHtml: string; answerHtml: string };
+
+export type AnkiDocumentQueue = Pick<AnkiStudyQueue, "deckId" | "deckName" | "counts" | "skipped"> & {
+  card: AnkiDocumentCard | null;
+};
+
+export function ankiCardDocument({ body, css, ord, dark, assetOrigin, katexHref }: {
+  body: string;
+  css: string;
+  ord: number;
+  dark: boolean;
+  assetOrigin?: string | null;
+  katexHref?: string | null;
+}) {
+  const origin = assetOrigin ? new URL(assetOrigin).origin : "";
+  const source = /^https?:/.test(origin) ? origin : "";
+  const policy = [
+    "default-src 'none'",
+    `style-src 'unsafe-inline' ${source}`,
+    `font-src ${source} https: data:`,
+    `img-src ${source} https: data:`,
+    `media-src ${source || "'none'"}`,
+  ].join("; ");
+  const stylesheet = katexHref
+    ? `<link rel="stylesheet" href="${katexHref.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")}">`
+    : "";
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="${policy}">${stylesheet}<style>
+body{margin:20px;overflow-wrap:anywhere}img{max-width:100%;max-height:95vh;height:auto}
+.cloze{font-weight:bold;color:#2563eb}.night_mode .cloze{color:#60a5fa}
+.hint summary{cursor:pointer;color:#6b7280}.night_mode:where(.card){color:#f1f7fb;background-color:#131f24}
+.anki-missing{color:#dc2626}.typeGood{background:#afa;color:#000}.typeBad{background:#faa;color:#000}.typeMissed{background:#ccc;color:#000}
+.katex-display{overflow-x:auto;overflow-y:hidden}
+${css.replace(/<\/style/gi, "<\\/style")}
+</style></head><body class="card card${ord + 1}${dark ? " nightMode night_mode" : ""}">${body}</body></html>`;
 }
 
 export interface StatsAnkiDay {

@@ -7,9 +7,8 @@ import {
   DEFAULT_ANKI_REVIEW_KEYS,
   MAX_REVIEW_KEY_LENGTH,
   UNBINDABLE_REVIEW_KEYS,
-  type AnkiDeck,
   type AnkiReviewAction,
-  type AnkiStatus,
+  type AnkiStatus as SharedAnkiStatus,
   type AnkiStudyQueue,
   type Stats,
   type StatsAnki,
@@ -18,13 +17,38 @@ import {
 import { existsSync } from "node:fs";
 import { Collection } from "./collection";
 import { normaliseEndpoint, SyncClient } from "./protocol";
-import { cardDocument } from "./render";
-import { answer, deckCounts, studyQueue } from "./review";
+import { prepareWrites, createDeck } from "./deckWrites";
+import { changeCards } from "./cardActions";
+import { undo, clearUndo } from "./undo";
+import { listNotetypes, writeNotes, type Input } from "./notes";
+import { findNotes, notesInfo } from "./search";
+import { answer, deckCounts, findDeck, studyQueue } from "./review";
 import { ankiStats, combineStats } from "./stats";
-import { deleteAccount, getAccount, getReviewKeys, mirrorPath, saveAccount, saveReviewKeys, sweepOrphans, type AccountRow } from "./store";
-import { getFetcher, isBusy, mirrorBytes, pendingReviews, startDownload, startSync, waitForJob } from "./sync";
+import {
+  notifyAnki,
+  unsyncedCount,
+  deleteAccount,
+  getAccount,
+  getReviewKeys,
+  mirrorPath,
+  saveAccount,
+  saveReviewKeys,
+  sweepOrphans,
+  type AccountRow,
+} from "./store";
+import { changeCount, pendingChanges, getFetcher, isBusy, mirrorBytes, pendingReviews, startDownload, startSync, waitForJob } from "./sync";
 
 export { sweepOrphans, waitForJob };
+export { forgetMirror } from "./sync";
+export { mediaResponse } from "./media";
+
+type AnkiStatus = SharedAnkiStatus & { unsyncedNotes?: number };
+
+export class AnkiWriteError extends Error {
+  constructor(readonly code: "BUSY" | "ANKI_CONFLICT", message: string) {
+    super(message);
+  }
+}
 
 const MAX_FIELD = 200;
 
@@ -43,10 +67,24 @@ export function checkTzOffset(value: unknown): number {
 function statusOf(row: AccountRow | null, userId: string): AnkiStatus {
   if (!row) {
     return {
-      linked: false, username: null, endpoint: null, ankiWeb: false, status: null, error: null, linkedAt: null, syncedAt: null,
-      downloadedAt: null, ready: false, busy: false, pendingReviews: 0, collectionBytes: 0, reviewKeys: getReviewKeys(userId),
+      linked: false,
+      username: null,
+      endpoint: null,
+      ankiWeb: false,
+      status: null,
+      error: null,
+      linkedAt: null,
+      syncedAt: null,
+      downloadedAt: null,
+      ready: false,
+      busy: false,
+      pendingReviews: 0,
+      pendingChanges: 0,
+      collectionBytes: 0,
+      reviewKeys: getReviewKeys(userId),
     };
   }
+  const unsyncedNotes = unsyncedCount(userId);
   const ready = existsSync(mirrorPath(userId));
   return {
     linked: true,
@@ -54,7 +92,9 @@ function statusOf(row: AccountRow | null, userId: string): AnkiStatus {
     endpoint: row.endpoint,
     ankiWeb: row.endpoint === ANKIWEB_SYNC_URL,
     status: row.status as AnkiStatus["status"],
-    error: row.error,
+    error: row.error ?? (unsyncedNotes ? unsyncedNotes + " new notes could not be restored and are saved in the unsynced JSON file" : null),
+    unsyncedNotes,
+    pendingChanges: pendingChanges(userId),
     linkedAt: row.linked_at,
     syncedAt: row.synced_at,
     downloadedAt: row.downloaded_at,
@@ -105,12 +145,14 @@ export async function linkAnki(userId: string, input: { endpoint?: unknown; user
 // Forgets the key and the downloaded collection. Nothing changes in Anki.
 export function unlinkAnki(userId: string, input: { discardPending?: unknown } = {}) {
   requireAccount(userId);
-  if (isBusy(userId)) throw new Error("Anki is syncing. Try again when it finishes");
-  const pending = existsSync(mirrorPath(userId)) ? pendingReviews(userId) : 0;
+  if (isBusy(userId)) throw new AnkiWriteError("BUSY", "Anki is syncing. Try again when it finishes");
+  const pending = pendingReviews(userId) + pendingChanges(userId) + unsyncedCount(userId);
   if (pending > 0 && input.discardPending !== true) {
-    throw new Error(`${pending} web review${pending === 1 ? "" : "s"} haven't reached Anki yet. Sync first, or unlink with discardPending to drop them`);
+    throw new Error(`${pending} pending reviews or changes haven't reached Anki yet. Sync first, or unlink with discardPending to drop them`);
   }
+  clearUndo(userId);
   deleteAccount(userId);
+  notifyAnki(userId);
   return ankiStatus(userId);
 }
 
@@ -128,7 +170,7 @@ export async function syncAnki(userId: string, input: { wait?: unknown } = {}): 
 // conflict; discardPending drops web reviews that haven't reached Anki.
 export async function redownloadAnki(userId: string, input: { discardPending?: unknown; wait?: unknown } = {}): Promise<AnkiStatus> {
   requireAccount(userId);
-  if (isBusy(userId)) throw new Error("Anki is syncing. Try again when it finishes");
+  if (isBusy(userId)) throw new AnkiWriteError("BUSY", "Anki is syncing. Try again when it finishes");
   const job = startDownload(userId, input.discardPending === true);
   if (input.wait === true) await job.catch(() => {});
   else background(job);
@@ -155,15 +197,17 @@ export function updateReviewKeys(userId: string, input: { action?: unknown; key?
 
 function openMirror<T>(userId: string, write: boolean, run: (col: Collection) => T): T {
   const row = requireAccount(userId);
+  if (write && isBusy(userId)) throw new AnkiWriteError("BUSY", "Anki is syncing. Try again in a moment");
   if (!existsSync(mirrorPath(userId))) {
     throw new Error(row.status === "downloading" || isBusy(userId) ? "Your Anki collection is still downloading" : "Your Anki collection isn't downloaded. Sync to download it");
   }
   if (write) {
-    if (isBusy(userId)) throw new Error("Anki is syncing. Try again in a moment");
-    if (row.status === "conflict" || row.status === "needs_download") throw new Error(row.error ?? "Download your Anki collection again before studying");
+    if (row.status === "conflict" || row.status === "needs_download")
+      throw new AnkiWriteError("ANKI_CONFLICT", row.error ?? "Download your Anki collection again before studying");
   }
   const col = new Collection(mirrorPath(userId), !write);
   try {
+    if (write) prepareWrites(col);
     return run(col);
   } finally {
     col.close();
@@ -174,7 +218,7 @@ function timingFor(col: Collection, tzOffset: number, nowMs = Date.now()) {
   return col.timing(Math.floor(nowMs / 1000), tzOffset);
 }
 
-export function ankiDecks(userId: string, input: { tzOffset?: unknown } = {}): AnkiDeck[] {
+export function ankiDecks(userId: string, input: { tzOffset?: unknown } = {}) {
   const tzOffset = checkTzOffset(input.tzOffset);
   return openMirror(userId, false, (col) => deckCounts(col, timingFor(col, tzOffset)));
 }
@@ -185,35 +229,60 @@ function deckId(value: unknown) {
   return id;
 }
 
-export function ankiNextCard(userId: string, input: { deckId?: unknown; tzOffset?: unknown; dark?: unknown }): AnkiStudyQueue {
-  const tzOffset = checkTzOffset(input.tzOffset);
-  const id = deckId(input.deckId);
-  const dark = input.dark === true || input.dark === "1" || input.dark === "true";
-  return openMirror(userId, false, (col) => {
-    const queue = studyQueue(col, id, timingFor(col, tzOffset));
-    const card = queue.card;
-    return {
-      deckId: queue.deckId,
-      deckName: queue.deckName,
-      counts: queue.counts,
-      skipped: queue.skipped,
-      card: card && {
-        cardId: card.cardId,
-        noteId: card.noteId,
-        deckId: card.deckId,
-        deckName: card.deckName,
-        reps: card.reps,
-        kind: card.kind,
-        questionHtml: cardDocument(card.question, card.css, card.ord, dark),
-        answerHtml: cardDocument(card.answer, card.css, card.ord, dark),
-        intervals: card.intervals,
-      },
-    };
+export function ankiNextCard(userId: string, input: { deckId?: unknown; tzOffset?: unknown }): AnkiStudyQueue {
+  return openMirror(userId, false, (col) => studyQueue(col, deckId(input.deckId), timingFor(col, checkTzOffset(input.tzOffset))));
+}
+
+export function undoAnki(userId: string, input: Input) {
+  const id = deckId(input.deckId),
+    tz = checkTzOffset(input.tzOffset);
+  const next = openMirror(userId, true, (col) => {
+    const timing = timingFor(col, tz);
+    findDeck(col, id);
+    return col.db.transaction(() => {
+      undo(col);
+      return studyQueue(col, id, timing);
+    })();
   });
+  notifyAnki(userId);
+  return { next };
+}
+
+export type AnkiOp =
+  | "list_notetypes"
+  | "find_notes"
+  | "notes_info"
+  | "add_note"
+  | "add_notes"
+  | "update_notes"
+  | "update_tags"
+  | "move_cards"
+  | "card_action"
+  | "create_deck";
+export function authorAnki(userId: string, op: AnkiOp, input: Input, web = false) {
+  if (op === "list_notetypes") return openMirror(userId, false, listNotetypes);
+  if (op === "find_notes") return openMirror(userId, false, (col) => findNotes(col, input));
+  if (op === "notes_info") return openMirror(userId, false, (col) => notesInfo(col, input));
+  const result = openMirror(userId, true, (col) => {
+    if (op === "create_deck") return createDeck(col, input);
+    const result = op === "move_cards" || op === "card_action" ? changeCards(col, input, op === "move_cards", web) : writeNotes(col, op, input);
+    if (result.failed === 1 && result.results.length === 1 && result.results[0].reason?.startsWith("ANKI_CONFLICT"))
+      throw new AnkiWriteError("ANKI_CONFLICT", result.results[0].reason);
+    return { ...result, pendingChanges: changeCount(col) };
+  });
+  if (
+    (input.dryRun !== true || op === "create_deck" || op === "move_cards" || op === "card_action") &&
+    (result.created || ("updated" in result && result.updated))
+  )
+    notifyAnki(userId);
+  return result;
 }
 
 // Records one answer in the downloaded collection; the next sync sends it to Anki.
-export function answerAnkiCard(userId: string, input: { cardId?: unknown; rating?: unknown; reps?: unknown; takenMs?: unknown; tzOffset?: unknown }) {
+export function answerAnkiCard(
+  userId: string,
+  input: { deckId?: unknown; cardId?: unknown; rating?: unknown; reps?: unknown; takenMs?: unknown; tzOffset?: unknown },
+) {
   const tzOffset = checkTzOffset(input.tzOffset);
   const cardId = Number(input.cardId);
   const rating = Number(input.rating);
@@ -222,9 +291,14 @@ export function answerAnkiCard(userId: string, input: { cardId?: unknown; rating
   if (![1, 2, 3, 4].includes(rating)) throw new Error("Rating must be 1 (again), 2 (hard), 3 (good) or 4 (easy)");
   if (!Number.isInteger(reps) || reps < 0) throw new Error("reps must be the card's reps from the shown card");
   const now = Date.now();
-  const result = openMirror(userId, true, (col) =>
-    answer(col, { cardId, rating: rating as 1 | 2 | 3 | 4, reps, takenMs: Number(input.takenMs) || 0 }, timingFor(col, tzOffset, now), now),
-  );
+  const id = input.deckId === undefined ? undefined : deckId(input.deckId);
+  const result = openMirror(userId, true, (col) => {
+    const timing = timingFor(col, tzOffset, now);
+    if (id !== undefined) findDeck(col, id);
+    const result = answer(col, { cardId, rating: rating as 1 | 2 | 3 | 4, reps, takenMs: Number(input.takenMs) || 0 }, timing, now);
+    return { ...result, next: id === undefined ? undefined : studyQueue(col, id, timing) };
+  });
+  notifyAnki(userId);
   return { ...result, pendingReviews: pendingReviews(userId) };
 }
 

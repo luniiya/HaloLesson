@@ -100,7 +100,7 @@ export function ankiStats(col: Collection, input: AnkiStatsInput): StatsAnki & {
   const cardsPerDeck = new Map<number, number>();
   for (const deck of deckOfCard.values()) cardsPerDeck.set(deck, (cardsPerDeck.get(deck) ?? 0) + 1);
   const timing = col.timing(Math.floor(input.nowMs / 1000), input.tzOffset);
-  const counts = deckCounts(col, timing).filter((deck) => deck.depth === 0);
+  const counts = deckCounts(col, timing).filter((deck) => deck.parentId === null);
   const due = counts.reduce(
     (sum, deck) => ({ newCount: sum.newCount + deck.newCount, learnCount: sum.learnCount + deck.learnCount, reviewCount: sum.reviewCount + deck.reviewCount }),
     { newCount: 0, learnCount: 0, reviewCount: 0 },

@@ -6,11 +6,12 @@
 import { Database } from "bun:sqlite";
 import { Message } from "./proto";
 import { readWithoutRowidTable } from "./sqliteFile";
-import { defaultDeckOptions, type CardRow, type DeckOptions, type RevlogRow, type Timing } from "./scheduler";
+import { defaultDeckOptions, type CardRow, type RevlogRow, type Timing } from "./scheduler";
 
 export interface DeckInfo {
   id: number;
   name: string; // "Parent::Child"
+  collapsed: boolean;
   filtered: boolean;
   configId: number | null;
   reviewLimit: number | null;
@@ -105,7 +106,7 @@ export class Collection {
 
   decks(): DeckInfo[] {
     // Selecting by rowid only: the name index uses the unicase collation.
-    const rows = this.db.query<{ id: number; name: string; kind: Uint8Array }, []>("SELECT id, name, kind FROM decks").all();
+    const rows = this.db.query<{ id: number; name: string; kind: Uint8Array; common: Uint8Array }, []>("SELECT id, name, common, kind FROM decks").all();
     return rows.map((row) => {
       const kind = new Message(row.kind);
       const normal = kind.message(1);
@@ -113,6 +114,7 @@ export class Collection {
       return {
         id: row.id,
         name: row.name.split("\x1f").join("::"),
+        collapsed: new Message(row.common).bool(1),
         filtered: !normal,
         configId: normal ? normal.int(1) || 1 : null,
         reviewLimit: normal?.has(6) ? normal.uint(6) : null,
@@ -124,16 +126,17 @@ export class Collection {
     });
   }
 
-  deckOptions(configId: number): DeckOptions {
+  deckOptions(configId: number) {
     const row =
       this.db.query<{ config: Uint8Array }, [number]>("SELECT config FROM deck_config WHERE id = ?").get(configId) ??
       this.db.query<{ config: Uint8Array }, [number]>("SELECT config FROM deck_config WHERE id = ?").get(1);
-    const options = defaultDeckOptions();
+    const options = { ...defaultDeckOptions(), gather: 0, sort: 0, mix: 0, interdayMix: 0, autoplay: true };
     if (!row) return options;
     const c = new Message(row.config);
     const params6 = c.floats(6);
     const params5 = c.floats(5);
     return {
+      gather: c.uint(34), sort: c.uint(32), mix: c.uint(30), interdayMix: c.uint(31), autoplay: !c.bool(23),
       learnSteps: c.floats(1),
       relearnSteps: c.floats(2),
       graduatingIntervalGood: c.uint(18),
@@ -222,7 +225,7 @@ export class Collection {
 
   // Saves an answered card. Revlog ids must be unique; bump on collision.
   saveAnswer(card: CardRow, revlog: RevlogRow, leechTagNote: number | null, nowSecs: number) {
-    this.db.transaction(() => {
+    return this.db.transaction(() => {
       let id = revlog.id;
       while (this.db.query("SELECT 1 FROM revlog WHERE id = ?").get(id)) id++;
       this.db.run("INSERT INTO revlog (id, cid, usn, ease, ivl, lastIvl, factor, time, type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [
@@ -240,6 +243,7 @@ export class Collection {
           this.db.run("UPDATE notes SET tags = ?, mod = ?, usn = -1 WHERE id = ?", [tags, nowSecs, note.id]);
         }
       }
+      return id;
     })();
   }
 
@@ -270,7 +274,7 @@ export function schedTiming(crt: number, now: number, creationWest: number | nul
     const crtAtRollover = rolloverAt(crt, current, rollover);
     const daysElapsed = Math.max(Math.trunc((now - crtAtRollover) / 86_400), 0);
     let nextDayAt = rolloverAt(now, current, rollover);
-    if (nextDayAt < now) nextDayAt += 86_400;
+    if (nextDayAt <= now) nextDayAt += 86_400;
     return { now, daysElapsed, nextDayAt };
   }
   const creation = boundedWest(creationWest);

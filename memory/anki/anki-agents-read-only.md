@@ -10,3 +10,6 @@ type: decision
 - Question 2 (should link/unlink/discard be people-only) was left unanswered; they already are: linking needs the password and agents never had link/unlink/discard.
 - The user will test against their real server (anki.luniiya.me) themselves; do not send reviews there. See [[user-anki-server]].
 Related: [[anki-link-feature]], [[anki-review-keys]]
+
+## Update *(as of 2026-12-26)*
+The user changed the policy for authoring: agents SHOULD be able to add notes, create decks/sub-decks, search and inspect notes, update fields/tags, and move/suspend/bury/flag cards through the mirror (`usn = -1`, sent by the user's own next sync). Web UI needs the same features. Answering cards and syncing stay human-only. Specified in `ANKI_OVERHAUL_SPEC.md` Track C; not built yet. See [[anki-mirror-writes]].

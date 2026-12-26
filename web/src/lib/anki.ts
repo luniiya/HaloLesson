@@ -1,5 +1,13 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { bindAnkiReviewKey, DEFAULT_ANKI_REVIEW_KEYS, normaliseReviewKey, type AnkiReviewAction, type AnkiReviewKeys, type AnkiStatus } from "@halolesson/shared";
+import {
+  bindAnkiReviewKey,
+  DEFAULT_ANKI_REVIEW_KEYS,
+  normaliseReviewKey,
+  type AnkiDeck,
+  type AnkiReviewAction,
+  type AnkiReviewKeys,
+  type AnkiStatus,
+} from "@halolesson/shared";
 import { api } from "./api";
 
 // One shared copy of the Anki link status, so the sidebar, Settings and the
@@ -14,19 +22,25 @@ function set(next: AnkiStatus | null) {
   listeners.forEach((listener) => listener());
   clearTimeout(pollTimer);
   if (next?.busy || next?.status === "downloading" || next?.status === "syncing") {
-    pollTimer = setTimeout(() => void refreshAnki(), 1500);
+    if (!inFlight) pollTimer = setTimeout(() => void refreshAnki(), 1500);
+  } else if (trailing && !inFlight && !timer) {
+    scheduleSync();
   }
 }
 
 export function refreshAnki(): Promise<AnkiStatus | null> {
+  const generation = session;
   loading ??= api<AnkiStatus>("/api/anki")
     .then((next) => {
-      set(next);
+      if (generation === session && !inFlight) set(next);
       return next;
     })
-    .catch(() => status)
+    .catch(() => {
+      if (generation === session && status && isWorking(status) && !inFlight) set(status);
+      return status;
+    })
     .finally(() => {
-      loading = null;
+      if (generation === session) loading = null;
     });
   return loading;
 }
@@ -52,6 +66,13 @@ export function useAnkiStatus(): AnkiStatus | null {
 
 // Forget the cached status (on logout) so another account never sees it.
 export function resetAnki() {
+  session++;
+  loading = null;
+  inFlight = null;
+  lastAttempt = 0;
+  clearTimeout(timer);
+  timer = undefined;
+  trailing = false;
   clearTimeout(pollTimer);
   status = null;
   listeners.forEach((listener) => listener());
@@ -115,4 +136,108 @@ export function keyLabel(key: string): string {
   if (key === " ") return "Space";
   if (key.startsWith("Arrow")) return { ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→" }[key] ?? key;
   return key.length === 1 ? key.toUpperCase() : key;
+}
+
+export const isWorking = (s: AnkiStatus) => s.busy || s.status === "syncing" || s.status === "downloading";
+export const blocked = (s: AnkiStatus) => s.status === "conflict" || s.status === "needs_download";
+export const hasPending = (s: AnkiStatus) => s.pendingReviews > 0 || s.pendingChanges > 0;
+export function pendingText(s: AnkiStatus) {
+  const count = (n: number, name: string) => (n ? n + " " + name + (n === 1 ? "" : "s") : "");
+  return [count(s.pendingChanges, "change"), count(s.pendingReviews, "review")].filter(Boolean).join(" and ") || "No pending changes";
+}
+export const getDecks = () => api<AnkiDeck[]>("/api/anki/decks?tzOffset=" + tzOffset());
+
+// A sync belongs to the account, not to the deck route. Keep the debounce alive
+// across navigation, but invalidate timers and late responses on logout.
+let session = 0,
+  lastAttempt = 0;
+let timer: ReturnType<typeof setTimeout> | undefined;
+let inFlight: Promise<void> | null = null;
+let trailing = false;
+export function scheduleSync() {
+  clearTimeout(timer);
+  timer = setTimeout(() => {
+    timer = undefined;
+    void syncAnki();
+  }, 1500);
+}
+export function syncAnki(download = false): Promise<void> {
+  if (!status?.linked || blocked(status) || (!status.ready && !download)) return Promise.resolve();
+  if (inFlight || isWorking(status)) {
+    trailing = true;
+    return inFlight ?? Promise.resolve();
+  }
+  clearTimeout(timer);
+  timer = undefined;
+  trailing = false;
+  lastAttempt = Date.now();
+  const generation = session;
+  const previous = status;
+  inFlight = api<AnkiStatus>(download ? "/api/anki/download" : "/api/anki/sync", { method: "POST", body: JSON.stringify({ wait: true }) })
+    .then((next) => {
+      if (session === generation) set(next);
+    })
+    .catch((err) => {
+      if (session === generation && status) set({ ...status, busy: false, status: "error", error: String(err) });
+    })
+    .finally(() => {
+      if (session !== generation) return;
+      inFlight = null;
+      if (status && isWorking(status)) set(status);
+      else if (trailing && !timer) scheduleSync();
+    });
+  set({ ...previous, busy: true, status: download ? "downloading" : "syncing", error: null });
+  return inFlight;
+}
+export function useAutoSync(s: AnkiStatus | null) {
+  const ready = !!s?.linked && s.ready && !blocked(s);
+  useEffect(() => {
+    if (!ready) return;
+    function resume(event?: Event) {
+      if (
+        document.visibilityState === "hidden" ||
+        timer ||
+        inFlight ||
+        !status ||
+        isWorking(status) ||
+        (event && Date.now() - lastAttempt < 60000)
+      )
+        return;
+      void syncAnki();
+    }
+    resume();
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("focus", resume);
+    return () => {
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("focus", resume);
+    };
+  }, [ready]);
+}
+
+// Only retry explicit busy rejections. An ambiguous network failure may have
+// already saved the review, so it must never trigger a blind second write.
+export async function postAnki<T>(path: string, data: object = {}, method = "POST"): Promise<T> {
+  const generation = session;
+  const syncAtStart = inFlight;
+  const mutating = path !== "notes/info" && !("dryRun" in data && data.dryRun);
+  // Preserve the quiet period if a new answer or undo starts just before the timer.
+  if (mutating && timer) scheduleSync();
+  const send = () => api<T>("/api/anki/" + path, { method, body: JSON.stringify(data) });
+  let result: T;
+  try {
+    result = await send();
+  } catch (error) {
+    if (!(error instanceof Error) || !/^Anki is syncing/i.test(error.message)) throw error;
+    await (inFlight ?? syncAtStart ?? refreshAnki());
+    if (generation !== session || !status?.linked || blocked(status)) throw error;
+    result = await send();
+  }
+  const batch = (result ?? {}) as { created?: number; updated?: number; results?: unknown[] };
+  const changed = !batch.results || batch.created || batch.updated;
+  if (changed && generation === session && mutating) {
+    scheduleSync();
+    void refreshAnki();
+  }
+  return result;
 }

@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { IconCards, IconRefresh } from "@tabler/icons-react";
 import { ANKIWEB_SYNC_URL, DEFAULT_ANKI_REVIEW_KEYS, UNBINDABLE_REVIEW_KEYS, type AnkiStatus } from "@halolesson/shared";
 import { api } from "$lib/api";
-import { formatBytes, keyLabel, refreshAnki, resetReviewKeys, REVIEW_ACTIONS, saveReviewKey, setAnkiStatus, useAnkiStatus, useReviewKeys, type ReviewAction } from "$lib/anki";
+import { syncAnki, pendingText, hasPending, formatBytes, keyLabel, refreshAnki, resetReviewKeys, REVIEW_ACTIONS, saveReviewKey, setAnkiStatus, useAnkiStatus, useReviewKeys, type ReviewAction } from "$lib/anki";
 import { formatRelative } from "$lib/server";
 import Button from "../../components/Button";
 import ConfirmDialog from "../../components/ConfirmDialog";
@@ -89,7 +89,7 @@ function LinkForm() {
 
 function LinkedCard({ status }: { status: AnkiStatus }) {
   const [error, setError] = useState("");
-  const [confirm, setConfirm] = useState<"unlink" | "download" | null>(null);
+  const [confirm, setConfirm] = useState<"unlink" | "download" | "recover" | null>(null);
   const working = status.busy || status.status === "downloading" || status.status === "syncing";
   const needsDownload = status.status === "conflict" || status.status === "needs_download" || !status.ready;
 
@@ -113,7 +113,7 @@ function LinkedCard({ status }: { status: AnkiStatus }) {
             <p className="text-sm font-semibold text-wolf">{status.ankiWeb ? "AnkiWeb" : status.endpoint}</p>
           </div>
         </div>
-        <Button variant="secondary" className="shrink-0 gap-2" disabled={working} onClick={() => void run("/api/anki/sync")}>
+        <Button variant="secondary" className="shrink-0 gap-2" disabled={working || needsDownload} onClick={() => void syncAnki()}>
           <IconRefresh size={19} className={working ? "animate-spin" : ""} aria-hidden="true" />{working ? "Syncing" : "Sync now"}
         </Button>
       </div>
@@ -123,7 +123,7 @@ function LinkedCard({ status }: { status: AnkiStatus }) {
         <div><dt className="font-bold text-wolf">Last synced</dt><dd className="font-extrabold">{status.syncedAt ? formatRelative(status.syncedAt).replace("Active now", "Just now") : "Not yet"}</dd></div>
         <div>
           <dt className="font-bold text-wolf">Waiting to send</dt>
-          <dd className="font-extrabold">{status.pendingReviews} review{status.pendingReviews === 1 ? "" : "s"}{status.collectionBytes > 0 && <span className="font-semibold text-wolf"> · {formatBytes(status.collectionBytes)}</span>}</dd>
+          <dd className="font-extrabold">{pendingText(status)}{status.collectionBytes > 0 && <span className="font-semibold text-wolf"> · {formatBytes(status.collectionBytes)}</span>}</dd>
         </div>
       </dl>
 
@@ -132,7 +132,11 @@ function LinkedCard({ status }: { status: AnkiStatus }) {
       {status.ready && !needsDownload && <Link to="/flashcards" className="button button-primary self-start">Study flashcards</Link>}
 
       <div className="flex flex-wrap justify-end gap-2 border-t-2 border-swan pt-4">
-        <Button variant="ghost" disabled={working} onClick={() => (status.pendingReviews > 0 ? setConfirm("download") : void run("/api/anki/download"))}>Download again</Button>
+        {status.status === "conflict" ? (
+          <Button disabled={working} onClick={() => setConfirm("recover")}>Recover new notes</Button>
+        ) : (
+          <Button variant="ghost" disabled={working} onClick={() => (hasPending(status) ? setConfirm("download") : void run("/api/anki/download"))}>Download again</Button>
+        )}
         <Button variant="ghost" className="text-cardinal" disabled={working} onClick={() => setConfirm("unlink")}>Unlink</Button>
       </div>
 
@@ -143,18 +147,31 @@ function LinkedCard({ status }: { status: AnkiStatus }) {
           danger
           onClose={() => setConfirm(null)}
           onConfirm={async () => {
-            setAnkiStatus(await api<AnkiStatus>(`/api/anki${status.pendingReviews > 0 ? "?discardPending=1" : ""}`, { method: "DELETE" }));
+            setAnkiStatus(await api<AnkiStatus>(`/api/anki${hasPending(status) ? "?discardPending=1" : ""}`, { method: "DELETE" }));
           }}
         >
-          {status.pendingReviews > 0
-            ? `${status.pendingReviews} review${status.pendingReviews === 1 ? " hasn't" : "s haven't"} reached Anki yet and will be lost. Sync first to keep them. `
+          {hasPending(status)
+            ? `${pendingText(status)} waiting to sync will be lost. Sync first to keep them. `
             : ""}
           haloLesson forgets your sign-in and the downloaded collection. Nothing changes in Anki.
         </ConfirmDialog>
       )}
-      {confirm === "download" && (
+      {confirm === "recover" && status.status === "conflict" && (
         <ConfirmDialog
-          title="Discard reviews and download again?"
+          title="Recover new notes and download again?"
+          confirmLabel="Recover and download"
+          danger
+          onClose={() => setConfirm(null)}
+          onConfirm={async () => {
+            setAnkiStatus(await api<AnkiStatus>("/api/anki/download", { method: "POST", body: "{}" }));
+          }}
+        >
+          Downloading Anki’s copy preserves newly created notes. Pending reviews and unsynced edits to existing notes will be lost.
+        </ConfirmDialog>
+      )}
+      {confirm === "download" && status.status !== "conflict" && (
+        <ConfirmDialog
+          title="Discard unsynced work and download again?"
           confirmLabel="Discard and download"
           danger
           onClose={() => setConfirm(null)}
@@ -162,8 +179,7 @@ function LinkedCard({ status }: { status: AnkiStatus }) {
             setAnkiStatus(await api<AnkiStatus>("/api/anki/download", { method: "POST", body: JSON.stringify({ discardPending: true }) }));
           }}
         >
-          {status.pendingReviews} review{status.pendingReviews === 1 ? " hasn't" : "s haven't"} reached Anki yet. Downloading replaces the collection here with Anki's copy, so they will be lost.
-          {status.status === "conflict" ? "" : " Try Sync now first to keep them."}
+          Downloading replaces this collection with Anki's copy. You will lose {pendingText(status)} waiting to sync.
         </ConfirmDialog>
       )}
     </section>
@@ -234,8 +250,9 @@ export default function AnkiSettings() {
         <h2 className="settings-card-title">How it works</h2>
         <ul className="settings-card-hint list-disc space-y-1 pl-5">
           <li>Your collection is downloaded here; Anki's schedule (FSRS or SM-2, per deck preset) decides what's due.</li>
-          <li>Sync sends your web reviews to Anki with a normal sync, the same way Anki on your phone does. It never replaces your Anki collection.</li>
-          <li>Images, audio and card scripts aren't shown yet, and filtered decks stay in Anki.</li>
+          <li>Flashcards syncs automatically when opened, when you return, and shortly after reviews and edits. Undo is available until sync starts.</li>
+          <li>Images and audio use synced media. Card scripts are disabled. Study filtered decks in Anki.</li>
+          <li>Collapsed decks stay on this device. Dollar-delimited math renders here only. Use \(…\) for Anki compatibility.</li>
         </ul>
       </section>
     </>

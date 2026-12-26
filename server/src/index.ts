@@ -20,7 +20,9 @@ import {
   userCount,
   userFromRequest,
 } from "./auth";
-import { ankiDecks, ankiNextCard, ankiStatus, answerAnkiCard, linkAnki, redownloadAnki, sweepOrphans, syncAnki, unlinkAnki, updateReviewKeys } from "./anki";
+import { authorRoutes, ankiRest } from "./agent/anki";
+import { withAnkiEvents } from "./anki/store";
+import { AnkiWriteError, forgetMirror, mediaResponse, undoAnki, ankiDecks, ankiNextCard, ankiStatus, answerAnkiCard, linkAnki, redownloadAnki, sweepOrphans, syncAnki, unlinkAnki, updateReviewKeys } from "./anki";
 import { handleMcp } from "./agent/mcp";
 import { AgentError, commit, readAnkiDecks, readAnkiNextCard, readAnkiStatus, readExport, readImportPreview, readLibrary, readInsight, readProgress, readStats, readSubject, report, setAnkiReviewKeys } from "./agent/ops";
 import { buildAgentPrompt, buildAgentSpec } from "./agent/prompt";
@@ -55,10 +57,12 @@ function requireAdmin(req: Request): User {
 }
 
 function errorResponse(error: unknown) {
+  if (error instanceof AgentError) return Response.json({ error: error.message, code: error.code }, { status: error.status });
   if (error instanceof UnauthorizedError) return Response.json({ error: "Not signed in" }, { status: 401 });
   if (error instanceof ForbiddenError) return Response.json({ error: error.message }, { status: 403 });
   if (error instanceof SyntaxError) return Response.json({ error: "Invalid JSON body" }, { status: 400 });
   const message = error instanceof Error ? error.message : "Something went wrong";
+  if (error instanceof AnkiWriteError) return Response.json({ error: message, code: error.code }, { status: 409 });
   const status = message.endsWith("not found") ? 404 : 400;
   return Response.json({ error: message }, { status });
 }
@@ -250,6 +254,7 @@ const server = Bun.serve({
           const user = requireUser(req);
           const input = await body(req);
           await deleteOwnAccount(user.id, stringField(input.currentPassword));
+          forgetMirror(user.id);
           return new Response(null, { status: 204, headers: { "Set-Cookie": clearSessionCookie() } });
         } catch (error) {
           return errorResponse(error);
@@ -366,6 +371,7 @@ const server = Bun.serve({
           const admin = requireAdmin(req);
           if (req.params.id === admin.id) throw new Error("Delete your own account from Account settings");
           deleteUser(req.params.id);
+          forgetMirror(req.params.id);
           return new Response(null, { status: 204 });
         } catch (error) {
           return errorResponse(error);
@@ -389,7 +395,8 @@ const server = Bun.serve({
     },
     "/api/events": (req) => {
       try {
-        return eventStream(req, requireUser(req).id);
+        const id = requireUser(req).id;
+        return withAnkiEvents(eventStream(req, id), id);
       } catch (error) {
         return errorResponse(error);
       }
@@ -441,9 +448,15 @@ const server = Bun.serve({
       POST: (req) => agentRoute(req, async (auth) => commit(auth.user.id, await req.json())),
     },
     "/api/agent/anki": (req) => agentRoute(req, (auth) => readAnkiStatus(auth.user.id)),
-    "/api/agent/anki/decks": (req) => agentRoute(req, (auth) => readAnkiDecks(auth.user.id, { tzOffset: new URL(req.url).searchParams.get("tzOffset") })),
-    "/api/agent/anki/decks/:id/next": (req) => agentRoute(req, (auth) =>
-      readAnkiNextCard(auth.user.id, { deckId: req.params.id, tzOffset: new URL(req.url).searchParams.get("tzOffset") })),
+    ...authorRoutes(
+      "/api/agent/anki",
+      (op) => (req) => agentRoute(req, (auth) => ankiRest(auth.user.id, op, req)),
+      (req) => agentRoute(req, (auth) => readAnkiDecks(auth.user.id, { tzOffset: new URL(req.url).searchParams.get("tzOffset") })),
+    ),
+    "/api/agent/anki/decks/:id/next": (req) =>
+      agentRoute(req, (auth) =>
+        readAnkiNextCard(auth.user.id, { deckId: req.params.id, tzOffset: new URL(req.url).searchParams.get("tzOffset") }),
+      ),
     "/api/agent/anki/keys": {
       PUT: (req) => agentRoute(req, async (auth) => setAnkiReviewKeys(auth.user.id, await req.json())),
     },
@@ -678,11 +691,28 @@ const server = Bun.serve({
     "/api/anki/download": {
       POST: (req) => userRoute(req, async (user) => redownloadAnki(user.id, await body(req))),
     },
-    "/api/anki/decks": (req) => userRoute(req, (user) => ankiDecks(user.id, { tzOffset: new URL(req.url).searchParams.get("tzOffset") })),
-    "/api/anki/decks/:id/next": (req) => userRoute(req, (user) => {
-      const params = new URL(req.url).searchParams;
-      return ankiNextCard(user.id, { deckId: req.params.id, tzOffset: params.get("tzOffset"), dark: params.get("dark") });
-    }),
+    ...authorRoutes(
+      "/api/anki",
+      (op) => (req) => userRoute(req, (user) => ankiRest(user.id, op, req, true)),
+      (req) => userRoute(req, (user) => ankiDecks(user.id, { tzOffset: new URL(req.url).searchParams.get("tzOffset") })),
+    ),
+    "/api/anki/decks/:id/next": (req) =>
+      userRoute(req, (user) => {
+        const params = new URL(req.url).searchParams;
+        return ankiNextCard(user.id, { deckId: req.params.id, tzOffset: params.get("tzOffset") });
+      }),
+    "/api/anki/undo": {
+      POST: (req) => userRoute(req, async (user) => undoAnki(user.id, await body(req))),
+    },
+    "/api/anki/media/:name": {
+      GET: (req) => {
+        try {
+          return mediaResponse(requireUser(req).id, req.params.name);
+        } catch (error) {
+          return errorResponse(error);
+        }
+      },
+    },
     "/api/anki/answer": {
       POST: (req) => userRoute(req, async (user) => answerAnkiCard(user.id, await body(req))),
     },

@@ -22,6 +22,8 @@
 - [Download bumps usn](anki/anki-sync-download-bumps-usn.md) — /sync/download increments server usn+mod; store file col.mod; send rows with meta.usn taken just before start
 - [Anki review keys](anki/anki-review-keys.md) — configurable show/again/hard/good/easy keys, saved on the account (was per device), agent tool hl_anki_set_review_key
 - [Anki agents read-only](anki/anki-agents-read-only.md) — agents can't answer cards, sync or download; web only (user's explicit exception)
+- [Anki agents may author](anki/anki-agents-read-only.md) — 2026-12-26 update: agents may add/edit notes, decks, card state; answering and sync stay human-only
+- [Anki mirror writes](anki/anki-mirror-writes.md) — unicase blocks deck inserts until idx_decks_name is dropped; deck JSON for sync; overhaul spec in ANKI_OVERHAUL_SPEC.md
 
 ## user
 - [User preferences](user/preferences.md) — token-conscious, casual; NO unrequested bwl visual checks

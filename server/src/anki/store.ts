@@ -108,10 +108,11 @@ export function getReviewKeys(userId: string): AnkiReviewKeys {
 }
 
 export function saveReviewKeys(userId: string, keys: AnkiReviewKeys) {
-  db.run(
-    "INSERT INTO anki_review_keys (user_id, keys) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET keys = excluded.keys",
-    [userId, JSON.stringify(keys)],
-  );
+  db.run("INSERT INTO anki_review_keys (user_id, keys) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET keys = excluded.keys", [
+    userId,
+    JSON.stringify(keys),
+  ]);
+  notifyAnki(userId);
 }
 
 export function hostKeyFor(row: AccountRow): string {
@@ -131,6 +132,9 @@ export function deleteAccount(userId: string) {
 
 export function removeMirrorFiles(userId: string) {
   const base = mirrorPath(userId);
+  rmSync(base.replace(/\.anki2$/, ".media"), { recursive: true, force: true });
+  rmSync(unsyncedPath(userId), { force: true });
+  rmSync(unsyncedPath(userId) + ".tmp", { force: true });
   for (const suffix of ["", "-wal", "-shm", "-journal", ".tmp"]) rmSync(`${base}${suffix}`, { force: true });
 }
 
@@ -139,7 +143,46 @@ export function sweepOrphans() {
   if (!existsSync(ankiDir)) return;
   const linked = new Set(db.query<{ user_id: string }, []>("SELECT user_id FROM anki_accounts").all().map((row) => row.user_id));
   for (const name of readdirSync(ankiDir)) {
-    const match = /^([0-9a-f-]+)\.anki2/i.exec(name);
-    if (match && !linked.has(match[1]!)) rmSync(join(ankiDir, name), { force: true });
+    const match = /^([0-9a-f-]+)\.(?:anki2|unsynced\.json|media$)/i.exec(name);
+    if (match && !linked.has(match[1]!)) rmSync(join(ankiDir, name), { recursive: name.endsWith(".media"), force: true });
   }
+}
+
+// A failed conflict restore must stay visible even after the next sync.
+export function unsyncedPath(userId: string) {
+  return mirrorPath(userId).replace(/\.anki2$/, ".unsynced.json");
+}
+export function unsyncedCount(userId: string) {
+  const path = unsyncedPath(userId);
+  return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as unknown[]).length : 0;
+}
+
+// Keep Anki notifications independent of the library revision.
+const subscribers = new Map<string, Set<() => void>>();
+export function notifyAnki(userId: string) {
+  for (const send of subscribers.get(userId) ?? []) {
+    try {
+      send();
+    } catch {
+      subscribers.get(userId)?.delete(send);
+    }
+  }
+}
+export function withAnkiEvents(response: Response, userId: string) {
+  const listeners = subscribers.get(userId) ?? new Set<() => void>();
+  subscribers.set(userId, listeners);
+  const bytes = new TextEncoder().encode("event: anki\ndata: {}\n\n");
+  let send: () => void;
+  const stream = new TransformStream<Uint8Array, Uint8Array>({
+    start(controller) {
+      send = () => controller.enqueue(bytes);
+      listeners.add(send);
+    },
+  });
+  const clean = () => {
+    listeners.delete(send);
+    if (!listeners.size) subscribers.delete(userId);
+  };
+  void response.body!.pipeTo(stream.writable).then(clean, clean);
+  return new Response(stream.readable, { headers: response.headers });
 }
